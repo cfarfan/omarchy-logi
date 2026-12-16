@@ -8,15 +8,18 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use config::{AppConfig, ProfileSettings};
-use hidpp::{HidppDevice, cid_from_name, discover_logitech_hidraw};
-use ipc::{DaemonStatus, DeviceStateSnapshot, IpcRequest, IpcResponse, send_request, socket_path};
+use hidpp::{HidppDevice, HidppEvent, cid_from_name, discover_logitech_hidraw};
+use ipc::{
+    DaemonStatus, DeviceStateSnapshot, IpcRequest, IpcResponse, run_watch_client, send_request,
+    socket_path,
+};
 use uinput::VirtualKeyboard;
 
 struct DaemonState {
@@ -27,9 +30,11 @@ struct DaemonState {
     manual_profile: Option<String>,
     active_window_class: String,
     active_buttons: HashMap<u16, String>,
+    active_button_names: HashMap<String, String>,
     diverted_cids: HashSet<u16>,
     prev_pressed_cids: HashSet<u16>,
     vkbd: Option<VirtualKeyboard>,
+    watchers: Vec<UnixStream>,
     last_battery_poll: Instant,
     last_discover_try: Instant,
 }
@@ -51,29 +56,62 @@ impl DaemonState {
             manual_profile: None,
             active_window_class: String::new(),
             active_buttons: HashMap::new(),
+            active_button_names: HashMap::new(),
             diverted_cids: HashSet::new(),
             prev_pressed_cids: HashSet::new(),
             vkbd,
+            watchers: Vec::new(),
             last_battery_poll: Instant::now() - Duration::from_secs(600),
             last_discover_try: Instant::now() - Duration::from_secs(60),
         }
     }
 
+    fn broadcast(&mut self) {
+        if self.watchers.is_empty() {
+            return;
+        }
+        let resp = IpcResponse {
+            ok: true,
+            error: None,
+            status: Some(self.status()),
+        };
+        let Ok(line) = serde_json::to_string(&resp) else {
+            return;
+        };
+        let payload = format!("{line}\n");
+        self.watchers
+            .retain_mut(|stream| stream.write_all(payload.as_bytes()).is_ok());
+    }
+
+    fn add_watcher(&mut self, mut stream: UnixStream) {
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+        let resp = IpcResponse {
+            ok: true,
+            error: None,
+            status: Some(self.status()),
+        };
+        if let Ok(line) = serde_json::to_string(&resp) {
+            if writeln!(stream, "{line}").is_ok() {
+                self.watchers.push(stream);
+            }
+        }
+    }
+
     fn ensure_device(&mut self) {
         if self.device.is_some() {
-            // Verify path still exists
             if let Some(dev) = &self.device {
                 if !dev.info.path.exists() {
                     eprintln!("Device disconnected: {}", dev.name);
                     self.device = None;
                     self.snapshot = None;
                     self.diverted_cids.clear();
+                    self.broadcast();
                 }
             }
             return;
         }
 
-        if self.last_discover_try.elapsed() < Duration::from_secs(3) {
+        if self.last_discover_try.elapsed() < Duration::from_secs(2) {
             return;
         }
         self.last_discover_try = Instant::now();
@@ -119,7 +157,12 @@ impl DaemonState {
 
     fn resolved_settings(&self, name: &str) -> ProfileSettings {
         let mut merged = self.config.default.clone();
-        if let Some(p) = self.config.profile.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
+        if let Some(p) = self
+            .config
+            .profile
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+        {
             if p.settings.dpi.is_some() {
                 merged.dpi = p.settings.dpi;
             }
@@ -147,9 +190,13 @@ impl DaemonState {
         let settings = self.resolved_settings(name);
 
         let mut new_buttons: HashMap<u16, String> = HashMap::new();
+        let mut new_button_names: HashMap<String, String> = HashMap::new();
         for (btn, combo) in &settings.buttons {
-            if let Some(cid) = cid_from_name(btn) {
-                new_buttons.insert(cid, combo.clone());
+            if !combo.trim().is_empty() {
+                if let Some(cid) = cid_from_name(btn) {
+                    new_buttons.insert(cid, combo.clone());
+                    new_button_names.insert(btn.to_ascii_lowercase(), combo.clone());
+                }
             }
         }
 
@@ -186,7 +233,9 @@ impl DaemonState {
         }
 
         self.active_buttons = new_buttons;
+        self.active_button_names = new_button_names;
         self.refresh_snapshot();
+        self.broadcast();
     }
 
     fn on_window_changed(&mut self, class: &str, title: &str) {
@@ -208,29 +257,76 @@ impl DaemonState {
         }
     }
 
+    fn set_button_mapping(
+        &mut self,
+        profile: &str,
+        button: &str,
+        combo: &str,
+    ) -> Result<(), String> {
+        let btn_key = button.trim().to_ascii_lowercase();
+        if cid_from_name(&btn_key).is_none() {
+            return Err(format!("Unknown button '{button}'"));
+        }
+        let clean_combo = combo.trim();
+        let clear = clean_combo.is_empty()
+            || clean_combo.eq_ignore_ascii_case("native")
+            || clean_combo.eq_ignore_ascii_case("clear")
+            || clean_combo.eq_ignore_ascii_case("none");
+
+        let target_map = if profile.eq_ignore_ascii_case("default") {
+            &mut self.config.default.buttons
+        } else if let Some(p) = self
+            .config
+            .profile
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(profile))
+        {
+            &mut p.settings.buttons
+        } else {
+            return Err(format!("Unknown profile '{profile}'"));
+        };
+
+        if clear {
+            target_map.remove(&btn_key);
+        } else {
+            target_map.insert(btn_key, clean_combo.to_string());
+        }
+
+        config::save_config(&self.config)?;
+        let prof = self.active_profile.clone();
+        self.apply_profile_by_name(&prof);
+        Ok(())
+    }
+
     fn status(&self) -> DaemonStatus {
         DaemonStatus {
             connected: self.device.is_some(),
             active_profile: self.active_profile.clone(),
             active_window_class: self.active_window_class.clone(),
             profiles: self.profile_names(),
+            buttons: self.active_button_names.clone(),
             device: self.snapshot.clone(),
         }
     }
 
     fn handle_request(&mut self, req: IpcRequest) -> IpcResponse {
         self.ensure_device();
+        let mut changed = false;
         let res: Result<(), String> = match req {
-            IpcRequest::Status => {
+            IpcRequest::Status | IpcRequest::Watch => {
                 self.refresh_snapshot();
                 Ok(())
             }
             IpcRequest::SetDpi { dpi } => match self.device.as_mut() {
-                Some(dev) => dev.set_dpi(dpi).map_err(|e| e.to_string()),
+                Some(dev) => {
+                    changed = true;
+                    dev.set_dpi(dpi).map_err(|e| e.to_string())
+                }
                 None => Err("No Logitech device connected".into()),
             },
             IpcRequest::StepDpi { delta } => match self.device.as_mut() {
                 Some(dev) => {
+                    changed = true;
                     let cur = dev.read_dpi().unwrap_or(1000) as i32;
                     let next = (cur + delta as i32).clamp(200, 8000) as u16;
                     dev.set_dpi(next).map_err(|e| e.to_string())
@@ -238,22 +334,32 @@ impl DaemonState {
                 None => Err("No Logitech device connected".into()),
             },
             IpcRequest::SetSmartShift { ratchet } => match self.device.as_mut() {
-                Some(dev) => dev.set_smartshift(ratchet, None, None).map_err(|e| e.to_string()),
+                Some(dev) => {
+                    changed = true;
+                    dev.set_smartshift(ratchet, None, None)
+                        .map_err(|e| e.to_string())
+                }
                 None => Err("No Logitech device connected".into()),
             },
             IpcRequest::ToggleSmartShift => match self.device.as_mut() {
                 Some(dev) => {
+                    changed = true;
                     let cur = dev.read_smartshift().map(|(r, _, _)| r).unwrap_or(true);
-                    dev.set_smartshift(!cur, None, None).map_err(|e| e.to_string())
+                    dev.set_smartshift(!cur, None, None)
+                        .map_err(|e| e.to_string())
                 }
                 None => Err("No Logitech device connected".into()),
             },
             IpcRequest::SetHaptic { level } => match self.device.as_mut() {
-                Some(dev) => dev.set_haptic(level).map_err(|e| e.to_string()),
+                Some(dev) => {
+                    changed = true;
+                    dev.set_haptic(level).map_err(|e| e.to_string())
+                }
                 None => Err("No Logitech device connected".into()),
             },
             IpcRequest::StepHaptic { delta } => match self.device.as_mut() {
                 Some(dev) => {
+                    changed = true;
                     let cur = dev.read_haptic().unwrap_or(50) as i32;
                     let next = (cur + delta as i32).clamp(0, 100) as u8;
                     dev.set_haptic(next).map_err(|e| e.to_string())
@@ -271,6 +377,11 @@ impl DaemonState {
                 }
                 Ok(())
             }
+            IpcRequest::SetButton {
+                ref profile,
+                ref button,
+                ref combo,
+            } => self.set_button_mapping(profile, button, combo),
             IpcRequest::Reload => {
                 self.config = config::load_or_create_config();
                 let prof = self.active_profile.clone();
@@ -279,8 +390,9 @@ impl DaemonState {
             }
         };
 
-        if !matches!(req, IpcRequest::Status) && res.is_ok() {
+        if changed && res.is_ok() {
             self.refresh_snapshot();
+            self.broadcast();
         }
 
         match res {
@@ -297,23 +409,28 @@ impl DaemonState {
         }
     }
 
-    fn poll_diverted_buttons(&mut self) {
-        if self.diverted_cids.is_empty() {
-            return;
-        }
+    fn poll_device_events(&mut self) {
         let Some(dev) = self.device.as_mut() else {
             return;
         };
-        if let Some(pressed_vec) = dev.poll_diverted_cids(50) {
-            let pressed: HashSet<u16> = pressed_vec.into_iter().collect();
-            for &cid in pressed.difference(&self.prev_pressed_cids) {
-                if let Some(combo) = self.active_buttons.get(&cid).cloned() {
-                    if let Some(vkbd) = self.vkbd.as_mut() {
-                        let _ = vkbd.send_combo(&combo);
+        if let Some(ev) = dev.poll_event(40) {
+            match ev {
+                HidppEvent::DivertedCids(pressed_vec) => {
+                    let pressed: HashSet<u16> = pressed_vec.into_iter().collect();
+                    for &cid in pressed.difference(&self.prev_pressed_cids) {
+                        if let Some(combo) = self.active_buttons.get(&cid).cloned() {
+                            if let Some(vkbd) = self.vkbd.as_mut() {
+                                let _ = vkbd.send_combo(&combo);
+                            }
+                        }
                     }
+                    self.prev_pressed_cids = pressed;
+                }
+                HidppEvent::HardwareStateChanged => {
+                    self.refresh_snapshot();
+                    self.broadcast();
                 }
             }
-            self.prev_pressed_cids = pressed;
         }
     }
 }
@@ -349,20 +466,35 @@ fn run_daemon() {
         let state = Arc::clone(&state);
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let mut reader = BufReader::new(&stream);
                 let mut line = String::new();
-                if reader.read_line(&mut line).is_ok() && !line.trim().is_empty() {
-                    let resp = match serde_json::from_str::<IpcRequest>(line.trim()) {
-                        Ok(req) => state.lock().unwrap().handle_request(req),
-                        Err(e) => IpcResponse {
+                let read_ok = {
+                    let mut reader = BufReader::new(&stream);
+                    reader.read_line(&mut line).is_ok() && !line.trim().is_empty()
+                };
+                if !read_ok {
+                    continue;
+                }
+                match serde_json::from_str::<IpcRequest>(line.trim()) {
+                    Ok(IpcRequest::Watch) => {
+                        state.lock().unwrap().add_watcher(stream);
+                    }
+                    Ok(req) => {
+                        let resp = state.lock().unwrap().handle_request(req);
+                        if let Ok(json) = serde_json::to_string(&resp) {
+                            let mut writer = &stream;
+                            let _ = writeln!(writer, "{json}");
+                        }
+                    }
+                    Err(e) => {
+                        let resp = IpcResponse {
                             ok: false,
                             error: Some(format!("Invalid JSON request: {e}")),
                             status: None,
-                        },
-                    };
-                    if let Ok(json) = serde_json::to_string(&resp) {
-                        let mut writer = &stream;
-                        let _ = writeln!(writer, "{json}");
+                        };
+                        if let Ok(json) = serde_json::to_string(&resp) {
+                            let mut writer = &stream;
+                            let _ = writeln!(writer, "{json}");
+                        }
                     }
                 }
             }
@@ -371,17 +503,17 @@ fn run_daemon() {
 
     eprintln!("omarchy-logi daemon listening on {}", sock_path.display());
 
-    // Main loop: device hotplug/reconnection, periodic battery refresh, diverted button polling.
     loop {
         {
             let mut s = state.lock().unwrap();
             s.ensure_device();
             if s.device.is_some() && s.last_battery_poll.elapsed() > Duration::from_secs(120) {
                 s.refresh_snapshot();
+                s.broadcast();
             }
-            s.poll_diverted_buttons();
+            s.poll_device_events();
         }
-        thread::sleep(Duration::from_millis(25));
+        thread::sleep(Duration::from_millis(15));
     }
 }
 
@@ -390,16 +522,18 @@ fn print_usage() {
         "Usage: omarchy-logi <command> [args]\n\
          \n\
          Commands:\n\
-           daemon                      Run the HID++ 2.0 + Hyprland IPC background daemon\n\
-           status                      Print current device & profile state as JSON\n\
-           set-dpi <200..8000>         Set mouse DPI\n\
-           step-dpi <+N|-N>            Adjust DPI by delta (e.g. 200 or -200)\n\
-           set-smartshift <ratchet|freespin>\n\
-           toggle-smartshift           Toggle SmartShift ratchet / free-spin\n\
-           set-haptic <0..100>         Set haptic feedback level (0 = off)\n\
-           step-haptic <+N|-N>         Adjust haptic level by delta\n\
-           set-profile <name|auto>     Switch profile manually or return to auto\n\
-           reload                      Reload ~/.config/omarchy-logi/config.toml"
+           daemon                              Run the HID++ 2.0 + Hyprland IPC daemon\n\
+           status                              Print current device & profile state as JSON\n\
+           watch                               Stream real-time JSON status updates\n\
+           set-dpi <200..8000>                 Set mouse DPI\n\
+           step-dpi <+N|-N>                    Adjust DPI by delta\n\
+           set-smartshift <ratchet|freespin>   Set SmartShift wheel mode\n\
+           toggle-smartshift                   Toggle SmartShift ratchet / free-spin\n\
+           set-haptic <0..100>                 Set haptic feedback level (0 = off)\n\
+           step-haptic <+N|-N>                 Adjust haptic level by delta\n\
+           set-profile <name|auto>             Switch profile manually or return to auto\n\
+           set-button <profile> <btn> <combo>  Map button (back|forward|gesture|haptic|middle) or 'native'\n\
+           reload                              Reload ~/.config/omarchy-logi/config.toml"
     );
 }
 
@@ -413,6 +547,13 @@ fn main() {
     let req = match args[0].as_str() {
         "daemon" => {
             run_daemon();
+            return;
+        }
+        "watch" => {
+            if let Err(e) = run_watch_client() {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
             return;
         }
         "status" => IpcRequest::Status,
@@ -475,6 +616,17 @@ fn main() {
                 std::process::exit(1);
             });
             IpcRequest::SetProfile { name }
+        }
+        "set-button" => {
+            if args.len() < 4 {
+                eprintln!("Error: expected set-button <profile> <button> <combo|native>");
+                std::process::exit(1);
+            }
+            IpcRequest::SetButton {
+                profile: args[1].clone(),
+                button: args[2].clone(),
+                combo: args[3..].join(" "),
+            }
         }
         "reload" => IpcRequest::Reload,
         "-h" | "--help" | "help" => {
