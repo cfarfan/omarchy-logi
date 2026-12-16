@@ -23,7 +23,8 @@ rm -rf "$PLUGIN_DEST"
 cp -r "$REPO_DIR/plugin/cfarfan.logi" "$PLUGIN_DEST"
 
 echo "Installing udev rules for Logitech HID++ & /dev/uinput..."
-sudo install -Dm644 "$REPO_DIR/udev/99-omarchy-logi.rules" /etc/udev/rules.d/99-omarchy-logi.rules
+sudo rm -f /etc/udev/rules.d/99-omarchy-logi.rules
+sudo install -Dm644 "$REPO_DIR/udev/60-omarchy-logi.rules" /etc/udev/rules.d/60-omarchy-logi.rules
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=misc
 

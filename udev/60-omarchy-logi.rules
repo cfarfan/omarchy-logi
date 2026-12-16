@@ -1,4 +1,5 @@
 # Grant seated user access to Logitech HID++ devices and /dev/uinput for omarchy-logi
+# Must sort before 73-seat-late.rules so TAG+="uaccess" is applied by logind.
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
 
 ACTION=="remove", GOTO="omarchy_logi_end"
