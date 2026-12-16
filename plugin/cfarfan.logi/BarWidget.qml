@@ -16,7 +16,12 @@ BarWidget {
   property string editingButtonId: ""
   property string editingButtonLabel: ""
   property string draftAction: ""
-  property bool recordingKeys: false
+  property int editorMode: 0 // 0 = Quick Actions, 1 = Combo Builder
+  property bool modSuper: false
+  property bool modCtrl: false
+  property bool modAlt: false
+  property bool modShift: false
+  property string pickedKey: ""
 
   property bool connected: false
   property string deviceName: ""
@@ -62,14 +67,32 @@ BarWidget {
     { label: "Fullscreen", value: "Super+F" }
   ]
 
+  readonly property var comboKeys: [
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+    "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
+    "Tab", "Space", "Enter", "Esc", "Left", "Right", "Up", "Down",
+    "Period", "Comma", "F1", "F2", "F3", "F4", "F5", "F6"
+  ]
+
   function close() {
     popupOpen = false
     editingButtonId = ""
-    recordingKeys = false
   }
 
   function sanitize(text) {
     return String(text || "").replace(/[<>]/g, "")
+  }
+
+  function buildCombo() {
+    if (!root.pickedKey) return ""
+    var parts = []
+    if (root.modSuper) parts.push("Super")
+    if (root.modCtrl) parts.push("Ctrl")
+    if (root.modAlt) parts.push("Alt")
+    if (root.modShift) parts.push("Shift")
+    parts.push(root.pickedKey)
+    return parts.join("+")
   }
 
   function buttonLabel(btnId) {
@@ -86,76 +109,38 @@ BarWidget {
     root.editingButtonLabel = label
     var cur = root.buttonMap && root.buttonMap[btnId] ? String(root.buttonMap[btnId]) : ""
     root.draftAction = cur
-    root.recordingKeys = false
+    root.modSuper = false
+    root.modCtrl = false
+    root.modAlt = false
+    root.modShift = false
+    root.pickedKey = ""
+
+    var isQuick = (cur === "")
+    for (var i = 0; i < root.quickActions.length; i++) {
+      if (root.quickActions[i].value === cur) { isQuick = true; break }
+    }
+    if (!isQuick && cur.indexOf("exec:") !== 0) {
+      root.editorMode = 1
+      var tokens = cur.split("+")
+      for (var j = 0; j < tokens.length; j++) {
+        var t = tokens[j].trim()
+        var tl = t.toLowerCase()
+        if (tl === "super") root.modSuper = true
+        else if (tl === "ctrl") root.modCtrl = true
+        else if (tl === "alt") root.modAlt = true
+        else if (tl === "shift") root.modShift = true
+        else root.pickedKey = t
+      }
+    } else {
+      root.editorMode = 0
+    }
   }
 
   function saveButtonAction(val) {
     var cleaned = String(val || "").trim()
     if (!cleaned) cleaned = "native"
     root.runAction(["set-button", root.activeProfile, root.editingButtonId, cleaned])
-    root.recordingKeys = false
     root.editingButtonId = ""
-  }
-
-  function keyEventToCombo(event) {
-    var k = event.key
-    if (k === Qt.Key_Control || k === Qt.Key_Shift || k === Qt.Key_Alt || k === Qt.Key_Meta || k === Qt.Key_Super_L || k === Qt.Key_Super_R) {
-      return ""
-    }
-    var parts = []
-    if (event.modifiers & Qt.MetaModifier) parts.push("Super")
-    if (event.modifiers & Qt.ControlModifier) parts.push("Ctrl")
-    if (event.modifiers & Qt.AltModifier) parts.push("Alt")
-    if (event.modifiers & Qt.ShiftModifier) parts.push("Shift")
-
-    var special = {}
-    special[Qt.Key_Escape] = "Esc"
-    special[Qt.Key_Return] = "Enter"
-    special[Qt.Key_Enter] = "Enter"
-    special[Qt.Key_Tab] = "Tab"
-    special[Qt.Key_Backtab] = "Tab"
-    special[Qt.Key_Backspace] = "Backspace"
-    special[Qt.Key_Space] = "Space"
-    special[Qt.Key_Left] = "Left"
-    special[Qt.Key_Right] = "Right"
-    special[Qt.Key_Up] = "Up"
-    special[Qt.Key_Down] = "Down"
-    special[Qt.Key_Home] = "Home"
-    special[Qt.Key_End] = "End"
-    special[Qt.Key_PageUp] = "PageUp"
-    special[Qt.Key_PageDown] = "PageDown"
-    special[Qt.Key_Insert] = "Insert"
-    special[Qt.Key_Delete] = "Delete"
-    special[Qt.Key_Period] = "Period"
-    special[Qt.Key_Comma] = "Comma"
-    special[Qt.Key_Slash] = "Slash"
-    special[Qt.Key_Backslash] = "Backslash"
-    special[Qt.Key_Minus] = "Minus"
-    special[Qt.Key_Equal] = "Equal"
-    special[Qt.Key_F1] = "F1"
-    special[Qt.Key_F2] = "F2"
-    special[Qt.Key_F3] = "F3"
-    special[Qt.Key_F4] = "F4"
-    special[Qt.Key_F5] = "F5"
-    special[Qt.Key_F6] = "F6"
-    special[Qt.Key_F7] = "F7"
-    special[Qt.Key_F8] = "F8"
-    special[Qt.Key_F9] = "F9"
-    special[Qt.Key_F10] = "F10"
-    special[Qt.Key_F11] = "F11"
-    special[Qt.Key_F12] = "F12"
-
-    var keyName = ""
-    if (special[k]) {
-      keyName = special[k]
-    } else if (k >= Qt.Key_A && k <= Qt.Key_Z) {
-      keyName = String.fromCharCode(65 + (k - Qt.Key_A))
-    } else if (k >= Qt.Key_0 && k <= Qt.Key_9) {
-      keyName = String.fromCharCode(48 + (k - Qt.Key_0))
-    }
-    if (!keyName) return ""
-    parts.push(keyName)
-    return parts.join("+")
   }
 
   function applyResponse(raw) {
@@ -275,7 +260,6 @@ BarWidget {
         root.popupOpen = !root.popupOpen
         if (!root.popupOpen) {
           root.editingButtonId = ""
-          root.recordingKeys = false
         } else {
           root.runAction(["status"])
         }
@@ -874,10 +858,7 @@ BarWidget {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onClicked: {
-                root.recordingKeys = false
-                root.editingButtonId = ""
-              }
+              onClicked: root.editingButtonId = ""
             }
           }
 
@@ -894,54 +875,7 @@ BarWidget {
           }
         }
 
-        // Custom Shortcut / Command Input + Record + Save
-        Rectangle {
-          width: parent.width
-          height: Style.space(30)
-          radius: Style.cornerRadius
-          color: "transparent"
-          border.width: 1
-          border.color: (actionInput.activeFocus || root.recordingKeys) ? Commons.Color.popups.accent : column.subtleBorder
-
-          TextInput {
-            id: actionInput
-            anchors.fill: parent
-            anchors.margins: Style.space(6)
-            verticalAlignment: TextInput.AlignVCenter
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-            clip: true
-            text: root.draftAction
-            onTextEdited: root.draftAction = text
-            Keys.onReturnPressed: root.saveButtonAction(root.draftAction)
-            Keys.onEnterPressed: root.saveButtonAction(root.draftAction)
-            Keys.onPressed: function(event) {
-              if (!root.recordingKeys) return
-              var combo = root.keyEventToCombo(event)
-              event.accepted = true
-              if (combo) {
-                root.draftAction = combo
-                root.recordingKeys = false
-              }
-            }
-          }
-
-          Text {
-            visible: actionInput.text.length === 0 && !actionInput.activeFocus
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.left: parent.left
-            anchors.leftMargin: Style.space(6)
-            textFormat: Text.PlainText
-            text: strings.t("editor.placeholder")
-            color: Commons.Color.popups.textMuted || Commons.Color.popups.text
-            opacity: 0.55
-            font.family: Style.font.family
-            font.pixelSize: Math.max(10, Style.font.body - 1)
-          }
-        }
-
-        // Record & Save buttons
+        // Mode sub-tabs: Actions | Combo
         Row {
           width: parent.width
           spacing: Style.space(6)
@@ -950,29 +884,26 @@ BarWidget {
             width: (parent.width - Style.space(6)) / 2
             height: Style.space(26)
             radius: Style.cornerRadius
-            color: root.recordingKeys ? column.activeTabFill : (recArea.containsMouse ? column.hoverFill : "transparent")
+            color: root.editorMode === 0 ? column.activeTabFill : (em0Area.containsMouse ? column.hoverFill : "transparent")
             border.width: 1
-            border.color: (root.recordingKeys || recArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
+            border.color: root.editorMode === 0 ? Commons.Color.popups.accent : column.subtleBorder
 
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
-              text: root.recordingKeys ? strings.t("editor.recording") : strings.t("editor.record")
+              text: strings.t("editor.modeQuick")
               color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
-              font.bold: root.recordingKeys
+              font.bold: root.editorMode === 0
             }
 
             MouseArea {
-              id: recArea
+              id: em0Area
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onClicked: {
-                root.recordingKeys = !root.recordingKeys
-                if (root.recordingKeys) actionInput.forceActiveFocus()
-              }
+              onClicked: root.editorMode = 0
             }
           }
 
@@ -980,43 +911,33 @@ BarWidget {
             width: (parent.width - Style.space(6)) / 2
             height: Style.space(26)
             radius: Style.cornerRadius
-            color: saveArea.containsMouse ? column.activeTabFill : column.hoverFill
+            color: root.editorMode === 1 ? column.activeTabFill : (em1Area.containsMouse ? column.hoverFill : "transparent")
             border.width: 1
-            border.color: Commons.Color.popups.accent
+            border.color: root.editorMode === 1 ? Commons.Color.popups.accent : column.subtleBorder
 
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
-              text: strings.t("editor.save")
+              text: strings.t("editor.modeCombo")
               color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
-              font.bold: true
+              font.bold: root.editorMode === 1
             }
 
             MouseArea {
-              id: saveArea
+              id: em1Area
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onClicked: root.saveButtonAction(root.draftAction)
+              onClicked: root.editorMode = 1
             }
           }
         }
 
-        // Quick Actions section label
-        Text {
-          width: parent.width
-          textFormat: Text.PlainText
-          text: strings.t("editor.quickActions")
-          color: Commons.Color.popups.textMuted || Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Math.max(10, Style.font.body - 1)
-          font.bold: true
-        }
-
-        // 2-column grid of Quick Actions
+        // --- QUICK ACTIONS GRID ---
         Grid {
+          visible: root.editorMode === 0
           width: parent.width
           columns: 2
           spacing: Style.space(6)
@@ -1052,6 +973,163 @@ BarWidget {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.saveButtonAction(modelData.value)
+              }
+            }
+          }
+        }
+
+        // --- CLICKABLE COMBO BUILDER ---
+        Column {
+          visible: root.editorMode === 1
+          width: parent.width
+          spacing: Style.space(8)
+
+          // Live preview + Save button
+          Row {
+            width: parent.width
+            spacing: Style.space(6)
+
+            Rectangle {
+              width: parent.width - Style.space(68)
+              height: Style.space(28)
+              radius: Style.cornerRadius
+              color: "transparent"
+              border.width: 1
+              border.color: root.pickedKey ? Commons.Color.popups.accent : column.subtleBorder
+
+              Text {
+                anchors.centerIn: parent
+                width: parent.width - Style.space(10)
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: root.pickedKey ? root.buildCombo() : strings.t("editor.noneSelected")
+                color: Commons.Color.popups.text
+                opacity: root.pickedKey ? 1.0 : 0.6
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: !!root.pickedKey
+              }
+            }
+
+            Rectangle {
+              width: Style.space(62)
+              height: Style.space(28)
+              radius: Style.cornerRadius
+              opacity: root.pickedKey ? 1.0 : 0.45
+              color: saveComboArea.containsMouse && root.pickedKey ? column.activeTabFill : column.hoverFill
+              border.width: 1
+              border.color: Commons.Color.popups.accent
+
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: strings.t("editor.save")
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+
+              MouseArea {
+                id: saveComboArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: root.pickedKey ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: if (root.pickedKey) root.saveButtonAction(root.buildCombo())
+              }
+            }
+          }
+
+          // Modifier toggle pills: Super | Ctrl | Alt | Shift
+          Row {
+            width: parent.width
+            spacing: Style.space(4)
+
+            Repeater {
+              model: [
+                { id: "super", label: "Super" },
+                { id: "ctrl", label: "Ctrl" },
+                { id: "alt", label: "Alt" },
+                { id: "shift", label: "Shift" }
+              ]
+
+              Rectangle {
+                width: (column.width - Style.space(12)) / 4
+                height: Style.space(26)
+                radius: Style.cornerRadius
+                readonly property bool isOn: (modelData.id === "super" && root.modSuper)
+                  || (modelData.id === "ctrl" && root.modCtrl)
+                  || (modelData.id === "alt" && root.modAlt)
+                  || (modelData.id === "shift" && root.modShift)
+                color: isOn ? column.activeTabFill : (modArea.containsMouse ? column.hoverFill : "transparent")
+                border.width: 1
+                border.color: (isOn || modArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
+
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: modelData.label
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Math.max(11, Style.font.body - 1)
+                  font.bold: parent.isOn
+                }
+
+                MouseArea {
+                  id: modArea
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: {
+                    if (modelData.id === "super") root.modSuper = !root.modSuper
+                    else if (modelData.id === "ctrl") root.modCtrl = !root.modCtrl
+                    else if (modelData.id === "alt") root.modAlt = !root.modAlt
+                    else if (modelData.id === "shift") root.modShift = !root.modShift
+                  }
+                }
+              }
+            }
+          }
+
+          // Compact key picker grid (6 columns)
+          Grid {
+            width: parent.width
+            columns: 6
+            spacing: Style.space(4)
+
+            Repeater {
+              model: root.comboKeys
+
+              Rectangle {
+                width: (column.width - Style.space(20)) / 6
+                height: Style.space(24)
+                radius: Style.cornerRadius
+                readonly property bool isPicked: root.pickedKey === modelData
+                color: isPicked ? column.activeTabFill : (keyArea.containsMouse ? column.hoverFill : "transparent")
+                border.width: 1
+                border.color: (isPicked || keyArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
+
+                Text {
+                  anchors.centerIn: parent
+                  width: parent.width - Style.space(4)
+                  horizontalAlignment: Text.AlignHCenter
+                  elide: Text.ElideRight
+                  textFormat: Text.PlainText
+                  text: modelData
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Math.max(10, Style.font.body - 2)
+                  font.bold: parent.isPicked
+                }
+
+                MouseArea {
+                  id: keyArea
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.pickedKey = modelData
+                }
               }
             }
           }

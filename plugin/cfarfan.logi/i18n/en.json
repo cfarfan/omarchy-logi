@@ -25,9 +25,10 @@
   "value.percent": "%1%",
   "hint.buttons": "Click to edit · Right-click to reset",
   "editor.back": "← Back",
-  "editor.placeholder": "e.g. Ctrl+Shift+T, H, exec:cmd",
-  "editor.record": "Record",
-  "editor.recording": "Press keys...",
+  "editor.modeQuick": "Actions",
+  "editor.modeCombo": "Combo",
+  "editor.modifiers": "Modifiers",
+  "editor.key": "Key",
   "editor.save": "Save",
-  "editor.quickActions": "Quick Actions"
+  "editor.noneSelected": "Pick a key below"
 }
