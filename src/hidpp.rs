@@ -12,7 +12,6 @@ pub const REPORT_SHORT: u8 = 0x10;
 pub const LONG_LEN: usize = 20;
 pub const SW_ID: u8 = 0x0A;
 
-pub const FEAT_ROOT: u16 = 0x0000;
 pub const FEAT_DEVICE_NAME: u16 = 0x0005;
 pub const FEAT_UNIFIED_BATTERY: u16 = 0x1004;
 pub const FEAT_HAPTIC: u16 = 0x19B0;
@@ -104,6 +103,12 @@ pub struct HidppDevice {
     pub features: HashMap<u16, u8>,
 }
 
+#[derive(Debug)]
+pub enum HidppEvent {
+    DivertedCids(Vec<u16>),
+    HardwareStateChanged,
+}
+
 impl HidppDevice {
     pub fn open(info: DiscoveredHidraw) -> io::Result<Self> {
         let file = OpenOptions::new().read(true).write(true).open(&info.path)?;
@@ -161,10 +166,6 @@ impl HidppDevice {
             ));
         }
         Ok(())
-    }
-
-    pub fn raw_fd(&self) -> i32 {
-        self.file.as_raw_fd()
     }
 
     pub fn request(&mut self, feat_idx: u8, fn_id: u8, params: &[u8]) -> io::Result<[u8; 16]> {
@@ -238,10 +239,8 @@ impl HidppDevice {
         self.request(idx, fn_id, params)
     }
 
-    /// Non-blocking poll for diverted button events (0x1B04 fn 0x00).
-    /// Returns Some(vec_of_pressed_cids) when a diverted key event arrives.
-    pub fn poll_diverted_cids(&mut self, timeout_ms: i32) -> Option<Vec<u16>> {
-        let reprog_idx = *self.features.get(&FEAT_REPROG_V4)?;
+    /// Non-blocking poll for incoming HID++ notifications (diverted buttons, SmartShift, battery, etc.).
+    pub fn poll_event(&mut self, timeout_ms: i32) -> Option<HidppEvent> {
         let mut pfd = libc::pollfd {
             fd: self.file.as_raw_fd(),
             events: libc::POLLIN,
@@ -255,17 +254,24 @@ impl HidppDevice {
         let Ok(n) = self.file.read(&mut buf) else {
             return None;
         };
-        if n >= 8 && (buf[0] == REPORT_LONG || buf[0] == REPORT_SHORT) && buf[1] == self.dev_idx {
-            // Diverted button notifications come from reprog_idx with fn_id == 0 (sw_id == 0)
-            if buf[2] == reprog_idx && (buf[3] >> 4) == 0 {
-                let mut cids = Vec::new();
-                for chunk in buf[4..n.min(12)].chunks_exact(2) {
-                    let cid = u16::from_be_bytes([chunk[0], chunk[1]]);
-                    if cid != 0 {
-                        cids.push(cid);
+        if n >= 7 && (buf[0] == REPORT_LONG || buf[0] == REPORT_SHORT) && buf[1] == self.dev_idx {
+            let feat_idx = buf[2];
+            let fn_id = buf[3] >> 4;
+            if let Some(&reprog_idx) = self.features.get(&FEAT_REPROG_V4) {
+                if feat_idx == reprog_idx && fn_id == 0 {
+                    let mut cids = Vec::new();
+                    for chunk in buf[4..n.min(12)].chunks_exact(2) {
+                        let cid = u16::from_be_bytes([chunk[0], chunk[1]]);
+                        if cid != 0 {
+                            cids.push(cid);
+                        }
                     }
+                    return Some(HidppEvent::DivertedCids(cids));
                 }
-                return Some(cids);
+            }
+            // Any other HID++ notification (SmartShift mode switch, battery, HiRes wheel, etc.)
+            if (buf[3] & 0x0F) == 0 {
+                return Some(HidppEvent::HardwareStateChanged);
             }
         }
         None

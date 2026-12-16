@@ -98,6 +98,15 @@ haptic = 60
 "#
 }
 
+pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
+    let path = config_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let content = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    fs::write(&path, content).map_err(|e| e.to_string())
+}
+
 pub fn load_or_create_config() -> AppConfig {
     let path = config_path();
     if !path.exists() {
