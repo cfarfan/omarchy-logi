@@ -166,18 +166,64 @@ BarWidget {
     Column {
       id: column
       width: parent.width
-      spacing: Style.space(8)
+      spacing: Style.space(10)
 
-      // Header
-      Text {
+      readonly property real labelWidth: Math.round(width * 0.40)
+      readonly property real colGap: Style.space(8)
+      readonly property real controlWidth: width - labelWidth - colGap
+      readonly property real controlHeight: Style.space(28)
+      readonly property real stepBtnWidth: Style.space(28)
+      readonly property color subtleBorder: Qt.rgba(
+        Commons.Color.popups.text.r,
+        Commons.Color.popups.text.g,
+        Commons.Color.popups.text.b,
+        0.22
+      )
+      readonly property color hoverFill: Qt.rgba(
+        Commons.Color.popups.accent.r,
+        Commons.Color.popups.accent.g,
+        Commons.Color.popups.accent.b,
+        0.25
+      )
+
+      // Header row: device name + battery %
+      Row {
         width: parent.width
-        textFormat: Text.PlainText
-        elide: Text.ElideRight
-        text: root.connected ? root.deviceName : strings.t("title.disconnected")
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.subtitle
-        font.bold: true
+        spacing: column.colGap
+
+        Text {
+          width: root.connected && root.batteryPct >= 0 ? parent.width * 0.65 : parent.width
+          textFormat: Text.PlainText
+          elide: Text.ElideRight
+          text: root.connected ? root.deviceName : strings.t("title.disconnected")
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.subtitle
+          font.bold: true
+        }
+
+        Text {
+          visible: root.connected && root.batteryPct >= 0
+          width: parent.width * 0.35 - column.colGap
+          anchors.verticalCenter: parent.verticalCenter
+          horizontalAlignment: Text.AlignRight
+          textFormat: Text.PlainText
+          text: root.batteryCharging
+            ? strings.t("value.charging").arg(Commons.I18n.formatNumber(root.batteryPct))
+            : strings.t("value.percent").arg(Commons.I18n.formatNumber(root.batteryPct))
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+          font.bold: true
+        }
+      }
+
+      // Subtle divider
+      Rectangle {
+        visible: root.connected
+        width: parent.width
+        height: 1
+        color: column.subtleBorder
       }
 
       Text {
@@ -191,42 +237,14 @@ BarWidget {
         font.pixelSize: Style.font.body
       }
 
-      // Battery row
-      Row {
-        visible: root.connected && root.batteryPct >= 0
-        width: parent.width
-        spacing: Style.space(8)
-
-        Text {
-          width: parent.width * 0.45
-          textFormat: Text.PlainText
-          text: strings.t("label.battery")
-          color: Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-        }
-        Text {
-          width: parent.width * 0.55 - Style.space(8)
-          horizontalAlignment: Text.AlignRight
-          textFormat: Text.PlainText
-          text: root.batteryCharging
-            ? strings.t("value.charging").arg(Commons.I18n.formatNumber(root.batteryPct))
-            : strings.t("value.percent").arg(Commons.I18n.formatNumber(root.batteryPct))
-          color: Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-          font.bold: true
-        }
-      }
-
       // Profile row
       Row {
         visible: root.connected
         width: parent.width
-        spacing: Style.space(8)
+        spacing: column.colGap
 
         Text {
-          width: parent.width * 0.45
+          width: column.labelWidth
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           text: strings.t("label.profile")
@@ -236,12 +254,12 @@ BarWidget {
         }
 
         Rectangle {
-          width: parent.width * 0.55 - Style.space(8)
-          height: Style.space(26)
+          width: column.controlWidth
+          height: column.controlHeight
           radius: Style.cornerRadius
-          color: profileArea.containsMouse ? Commons.Color.popups.accent : "transparent"
+          color: profileArea.containsMouse ? column.hoverFill : "transparent"
           border.width: 1
-          border.color: Commons.Color.popups.border || Commons.Color.popups.text
+          border.color: profileArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
 
           Text {
             anchors.centerIn: parent
@@ -273,10 +291,10 @@ BarWidget {
       Row {
         visible: root.connected && root.hasDpi
         width: parent.width
-        spacing: Style.space(6)
+        spacing: column.colGap
 
         Text {
-          width: parent.width * 0.38
+          width: column.labelWidth
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           text: strings.t("label.dpi")
@@ -285,69 +303,75 @@ BarWidget {
           font.pixelSize: Style.font.body
         }
 
-        Rectangle {
-          width: Style.space(28)
-          height: Style.space(26)
-          radius: Style.cornerRadius
-          color: dpiDownArea.containsMouse ? Commons.Color.popups.accent : "transparent"
-          border.width: 1
-          border.color: Commons.Color.popups.border || Commons.Color.popups.text
+        Row {
+          width: column.controlWidth
+          height: column.controlHeight
+          spacing: Style.space(6)
+
+          Rectangle {
+            width: column.stepBtnWidth
+            height: column.controlHeight
+            radius: Style.cornerRadius
+            color: dpiDownArea.containsMouse ? column.hoverFill : "transparent"
+            border.width: 1
+            border.color: dpiDownArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "−"
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
+
+            MouseArea {
+              id: dpiDownArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.runAction(["step-dpi", "-200"])
+            }
+          }
 
           Text {
-            anchors.centerIn: parent
+            width: parent.width - (column.stepBtnWidth * 2) - (Style.space(6) * 2)
+            anchors.verticalCenter: parent.verticalCenter
+            horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
-            text: "−"
+            text: Commons.I18n.formatNumber(root.dpi)
             color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.body
             font.bold: true
           }
 
-          MouseArea {
-            id: dpiDownArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.runAction(["step-dpi", "-200"])
-          }
-        }
+          Rectangle {
+            width: column.stepBtnWidth
+            height: column.controlHeight
+            radius: Style.cornerRadius
+            color: dpiUpArea.containsMouse ? column.hoverFill : "transparent"
+            border.width: 1
+            border.color: dpiUpArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
 
-        Text {
-          width: parent.width * 0.62 - Style.space(68)
-          anchors.verticalCenter: parent.verticalCenter
-          horizontalAlignment: Text.AlignHCenter
-          textFormat: Text.PlainText
-          text: Commons.I18n.formatNumber(root.dpi)
-          color: Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-          font.bold: true
-        }
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "+"
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
 
-        Rectangle {
-          width: Style.space(28)
-          height: Style.space(26)
-          radius: Style.cornerRadius
-          color: dpiUpArea.containsMouse ? Commons.Color.popups.accent : "transparent"
-          border.width: 1
-          border.color: Commons.Color.popups.border || Commons.Color.popups.text
-
-          Text {
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: "+"
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-            font.bold: true
-          }
-
-          MouseArea {
-            id: dpiUpArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.runAction(["step-dpi", "200"])
+            MouseArea {
+              id: dpiUpArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.runAction(["step-dpi", "200"])
+            }
           }
         }
       }
@@ -356,10 +380,10 @@ BarWidget {
       Row {
         visible: root.connected && root.hasSmartshift
         width: parent.width
-        spacing: Style.space(8)
+        spacing: column.colGap
 
         Text {
-          width: parent.width * 0.45
+          width: column.labelWidth
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           text: strings.t("label.smartshift")
@@ -369,12 +393,12 @@ BarWidget {
         }
 
         Rectangle {
-          width: parent.width * 0.55 - Style.space(8)
-          height: Style.space(26)
+          width: column.controlWidth
+          height: column.controlHeight
           radius: Style.cornerRadius
-          color: ssArea.containsMouse ? Commons.Color.popups.accent : "transparent"
+          color: ssArea.containsMouse ? column.hoverFill : "transparent"
           border.width: 1
-          border.color: Commons.Color.popups.border || Commons.Color.popups.text
+          border.color: ssArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
 
           Text {
             anchors.centerIn: parent
@@ -400,10 +424,10 @@ BarWidget {
       Row {
         visible: root.connected && root.hasHaptic
         width: parent.width
-        spacing: Style.space(6)
+        spacing: column.colGap
 
         Text {
-          width: parent.width * 0.38
+          width: column.labelWidth
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           text: strings.t("label.haptic")
@@ -412,71 +436,77 @@ BarWidget {
           font.pixelSize: Style.font.body
         }
 
-        Rectangle {
-          width: Style.space(28)
-          height: Style.space(26)
-          radius: Style.cornerRadius
-          color: hapDownArea.containsMouse ? Commons.Color.popups.accent : "transparent"
-          border.width: 1
-          border.color: Commons.Color.popups.border || Commons.Color.popups.text
+        Row {
+          width: column.controlWidth
+          height: column.controlHeight
+          spacing: Style.space(6)
+
+          Rectangle {
+            width: column.stepBtnWidth
+            height: column.controlHeight
+            radius: Style.cornerRadius
+            color: hapDownArea.containsMouse ? column.hoverFill : "transparent"
+            border.width: 1
+            border.color: hapDownArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "−"
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
+
+            MouseArea {
+              id: hapDownArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.runAction(["step-haptic", "-20"])
+            }
+          }
 
           Text {
-            anchors.centerIn: parent
+            width: parent.width - (column.stepBtnWidth * 2) - (Style.space(6) * 2)
+            anchors.verticalCenter: parent.verticalCenter
+            horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
-            text: "−"
+            text: root.hapticLevel <= 0
+              ? strings.t("value.off")
+              : strings.t("value.percent").arg(Commons.I18n.formatNumber(root.hapticLevel))
             color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.body
             font.bold: true
           }
 
-          MouseArea {
-            id: hapDownArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.runAction(["step-haptic", "-20"])
-          }
-        }
+          Rectangle {
+            width: column.stepBtnWidth
+            height: column.controlHeight
+            radius: Style.cornerRadius
+            color: hapUpArea.containsMouse ? column.hoverFill : "transparent"
+            border.width: 1
+            border.color: hapUpArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
 
-        Text {
-          width: parent.width * 0.62 - Style.space(68)
-          anchors.verticalCenter: parent.verticalCenter
-          horizontalAlignment: Text.AlignHCenter
-          textFormat: Text.PlainText
-          text: root.hapticLevel <= 0
-            ? strings.t("value.off")
-            : strings.t("value.percent").arg(Commons.I18n.formatNumber(root.hapticLevel))
-          color: Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-          font.bold: true
-        }
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "+"
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
 
-        Rectangle {
-          width: Style.space(28)
-          height: Style.space(26)
-          radius: Style.cornerRadius
-          color: hapUpArea.containsMouse ? Commons.Color.popups.accent : "transparent"
-          border.width: 1
-          border.color: Commons.Color.popups.border || Commons.Color.popups.text
-
-          Text {
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: "+"
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-            font.bold: true
-          }
-
-          MouseArea {
-            id: hapUpArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.runAction(["step-haptic", "20"])
+            MouseArea {
+              id: hapUpArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.runAction(["step-haptic", "20"])
+            }
           }
         }
       }
