@@ -11,8 +11,6 @@
   "label.smartshift": "SmartShift",
   "label.scrollInvert": "Natural Scroll",
   "label.haptic": "Haptic",
-  "label.host": "Host",
-  "value.on": "On",
   "btn.back": "Back",
   "btn.forward": "Forward",
   "btn.gesture": "Gesture",
@@ -21,10 +19,15 @@
   "value.native": "Native",
   "value.ratchet": "Ratchet",
   "value.freespin": "Free-spin",
+  "value.on": "On",
   "value.off": "Off",
-  "value.auto": "Auto",
   "value.charging": "%1% (Charging)",
   "value.percent": "%1%",
-  "hint.buttons": "Click to configure · Right-click to reset",
-  "action.editConfig": "Configure Buttons & Profiles..."
+  "hint.buttons": "Click to edit · Right-click to reset",
+  "editor.back": "← Back",
+  "editor.placeholder": "e.g. Ctrl+Shift+T, H, exec:cmd",
+  "editor.record": "Record",
+  "editor.recording": "Press keys...",
+  "editor.save": "Save",
+  "editor.quickActions": "Quick Actions"
 }

@@ -13,6 +13,11 @@ BarWidget {
 
   property bool popupOpen: false
   property int activeTab: 0
+  property string editingButtonId: ""
+  property string editingButtonLabel: ""
+  property string draftAction: ""
+  property bool recordingKeys: false
+
   property bool connected: false
   property string deviceName: ""
   property int batteryPct: -1
@@ -33,28 +38,34 @@ BarWidget {
   property var hosts: []
 
   readonly property var buttonSlots: [
-    { id: "back", labelKey: "btn.back" },
-    { id: "forward", labelKey: "btn.forward" },
-    { id: "gesture", labelKey: "btn.gesture" },
-    { id: "haptic", labelKey: "btn.haptic" },
-    { id: "middle", labelKey: "btn.middle" }
+    { slug: "back", name: "Back" },
+    { slug: "forward", name: "Forward" },
+    { slug: "gesture", name: "Gesture" },
+    { slug: "haptic", name: "Haptic" },
+    { slug: "middle", name: "Middle" }
   ]
 
-  readonly property var comboPresets: [
-    "native",
-    "Super+Space",
-    "Ctrl+Tab",
-    "Ctrl+Shift+Tab",
-    "Alt+Left",
-    "Alt+Right",
-    "H",
-    "Period",
-    "Space",
-    "PlayPause"
+  readonly property var quickActions: [
+    { label: "Native", value: "native" },
+    { label: "Screenshot", value: "exec:omarchy-capture-screenshot" },
+    { label: "Workspace ←", value: "exec:hyprctl dispatch workspace r-1" },
+    { label: "Workspace →", value: "exec:hyprctl dispatch workspace r+1" },
+    { label: "Omarchy Menu", value: "exec:omarchy-menu toggle root" },
+    { label: "Play / Pause", value: "PlayPause" },
+    { label: "Next Track", value: "NextSong" },
+    { label: "Mute Audio", value: "Mute" },
+    { label: "Copy", value: "Ctrl+C" },
+    { label: "Paste", value: "Ctrl+V" },
+    { label: "Prev Tab", value: "Ctrl+Shift+Tab" },
+    { label: "Next Tab", value: "Ctrl+Tab" },
+    { label: "Close Win", value: "Super+W" },
+    { label: "Fullscreen", value: "Super+F" }
   ]
 
   function close() {
     popupOpen = false
+    editingButtonId = ""
+    recordingKeys = false
   }
 
   function sanitize(text) {
@@ -63,18 +74,88 @@ BarWidget {
 
   function buttonLabel(btnId) {
     var val = root.buttonMap && root.buttonMap[btnId] ? String(root.buttonMap[btnId]) : ""
-    return val.length > 0 ? val : strings.t("value.native")
+    if (!val) return strings.t("value.native")
+    for (var i = 0; i < root.quickActions.length; i++) {
+      if (root.quickActions[i].value === val) return root.quickActions[i].label
+    }
+    return val.indexOf("exec:") === 0 ? val.slice(5) : val
   }
 
-  function cycleButton(btnId, reset) {
-    if (reset) {
-      root.runAction(["set-button", root.activeProfile, btnId, "native"])
-      return
+  function openEditor(btnId, label) {
+    root.editingButtonId = btnId
+    root.editingButtonLabel = label
+    var cur = root.buttonMap && root.buttonMap[btnId] ? String(root.buttonMap[btnId]) : ""
+    root.draftAction = cur
+    root.recordingKeys = false
+  }
+
+  function saveButtonAction(val) {
+    var cleaned = String(val || "").trim()
+    if (!cleaned) cleaned = "native"
+    root.runAction(["set-button", root.activeProfile, root.editingButtonId, cleaned])
+    root.recordingKeys = false
+    root.editingButtonId = ""
+  }
+
+  function keyEventToCombo(event) {
+    var k = event.key
+    if (k === Qt.Key_Control || k === Qt.Key_Shift || k === Qt.Key_Alt || k === Qt.Key_Meta || k === Qt.Key_Super_L || k === Qt.Key_Super_R) {
+      return ""
     }
-    var cur = root.buttonMap && root.buttonMap[btnId] ? String(root.buttonMap[btnId]) : "native"
-    var idx = root.comboPresets.indexOf(cur)
-    var next = root.comboPresets[(idx + 1) % root.comboPresets.length]
-    root.runAction(["set-button", root.activeProfile, btnId, next])
+    var parts = []
+    if (event.modifiers & Qt.MetaModifier) parts.push("Super")
+    if (event.modifiers & Qt.ControlModifier) parts.push("Ctrl")
+    if (event.modifiers & Qt.AltModifier) parts.push("Alt")
+    if (event.modifiers & Qt.ShiftModifier) parts.push("Shift")
+
+    var special = {}
+    special[Qt.Key_Escape] = "Esc"
+    special[Qt.Key_Return] = "Enter"
+    special[Qt.Key_Enter] = "Enter"
+    special[Qt.Key_Tab] = "Tab"
+    special[Qt.Key_Backtab] = "Tab"
+    special[Qt.Key_Backspace] = "Backspace"
+    special[Qt.Key_Space] = "Space"
+    special[Qt.Key_Left] = "Left"
+    special[Qt.Key_Right] = "Right"
+    special[Qt.Key_Up] = "Up"
+    special[Qt.Key_Down] = "Down"
+    special[Qt.Key_Home] = "Home"
+    special[Qt.Key_End] = "End"
+    special[Qt.Key_PageUp] = "PageUp"
+    special[Qt.Key_PageDown] = "PageDown"
+    special[Qt.Key_Insert] = "Insert"
+    special[Qt.Key_Delete] = "Delete"
+    special[Qt.Key_Period] = "Period"
+    special[Qt.Key_Comma] = "Comma"
+    special[Qt.Key_Slash] = "Slash"
+    special[Qt.Key_Backslash] = "Backslash"
+    special[Qt.Key_Minus] = "Minus"
+    special[Qt.Key_Equal] = "Equal"
+    special[Qt.Key_F1] = "F1"
+    special[Qt.Key_F2] = "F2"
+    special[Qt.Key_F3] = "F3"
+    special[Qt.Key_F4] = "F4"
+    special[Qt.Key_F5] = "F5"
+    special[Qt.Key_F6] = "F6"
+    special[Qt.Key_F7] = "F7"
+    special[Qt.Key_F8] = "F8"
+    special[Qt.Key_F9] = "F9"
+    special[Qt.Key_F10] = "F10"
+    special[Qt.Key_F11] = "F11"
+    special[Qt.Key_F12] = "F12"
+
+    var keyName = ""
+    if (special[k]) {
+      keyName = special[k]
+    } else if (k >= Qt.Key_A && k <= Qt.Key_Z) {
+      keyName = String.fromCharCode(65 + (k - Qt.Key_A))
+    } else if (k >= Qt.Key_0 && k <= Qt.Key_9) {
+      keyName = String.fromCharCode(48 + (k - Qt.Key_0))
+    }
+    if (!keyName) return ""
+    parts.push(keyName)
+    return parts.join("+")
   }
 
   function applyResponse(raw) {
@@ -136,7 +217,6 @@ BarWidget {
     directory: Qt.resolvedUrl("i18n")
   }
 
-  // Real-time event stream from omarchy-logi daemon (zero polling)
   Process {
     id: watchProc
     command: ["omarchy-logi", "watch"]
@@ -193,7 +273,12 @@ BarWidget {
         root.runAction(["status"])
       } else {
         root.popupOpen = !root.popupOpen
-        if (root.popupOpen) root.runAction(["status"])
+        if (!root.popupOpen) {
+          root.editingButtonId = ""
+          root.recordingKeys = false
+        } else {
+          root.runAction(["status"])
+        }
       }
     }
   }
@@ -212,7 +297,7 @@ BarWidget {
       width: parent.width
       spacing: Style.space(10)
 
-      readonly property real labelWidth: Math.round(width * 0.38)
+      readonly property real labelWidth: Math.round(width * 0.40)
       readonly property real colGap: Style.space(8)
       readonly property real controlWidth: width - labelWidth - colGap
       readonly property real controlHeight: Style.space(28)
@@ -236,263 +321,119 @@ BarWidget {
         0.35
       )
 
-      // Header row: device name + battery %
-      Row {
+      // ================= MAIN VIEW =================
+      Column {
+        visible: root.editingButtonId === ""
         width: parent.width
-        spacing: column.colGap
+        spacing: Style.space(10)
 
-        Text {
-          width: root.connected && root.batteryPct >= 0 ? parent.width * 0.65 : parent.width
-          textFormat: Text.PlainText
-          elide: Text.ElideRight
-          text: root.connected ? root.deviceName : strings.t("title.disconnected")
-          color: Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
-        }
-
-        Text {
-          visible: root.connected && root.batteryPct >= 0
-          width: parent.width * 0.35 - column.colGap
-          anchors.verticalCenter: parent.verticalCenter
-          horizontalAlignment: Text.AlignRight
-          textFormat: Text.PlainText
-          text: root.batteryCharging
-            ? strings.t("value.charging").arg(Commons.I18n.formatNumber(root.batteryPct))
-            : strings.t("value.percent").arg(Commons.I18n.formatNumber(root.batteryPct))
-          color: Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-          font.bold: true
-        }
-      }
-
-      // Tabs: Controls | Buttons
-      Row {
-        visible: root.connected
-        width: parent.width
-        spacing: Style.space(6)
-
-        Rectangle {
-          width: (parent.width - Style.space(6)) / 2
-          height: Style.space(26)
-          radius: Style.cornerRadius
-          color: root.activeTab === 0 ? column.activeTabFill : (tab0Area.containsMouse ? column.hoverFill : "transparent")
-          border.width: 1
-          border.color: root.activeTab === 0 ? Commons.Color.popups.accent : column.subtleBorder
+        // Header row: device name + battery %
+        Row {
+          width: parent.width
+          spacing: column.colGap
 
           Text {
-            anchors.centerIn: parent
+            width: root.connected && root.batteryPct >= 0 ? parent.width * 0.65 : parent.width
             textFormat: Text.PlainText
-            text: strings.t("tab.controls")
+            elide: Text.ElideRight
+            text: root.connected ? root.deviceName : strings.t("title.disconnected")
             color: Commons.Color.popups.text
             font.family: Style.font.family
-            font.pixelSize: Style.font.body
-            font.bold: root.activeTab === 0
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
           }
-
-          MouseArea {
-            id: tab0Area
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.activeTab = 0
-          }
-        }
-
-        Rectangle {
-          width: (parent.width - Style.space(6)) / 2
-          height: Style.space(26)
-          radius: Style.cornerRadius
-          color: root.activeTab === 1 ? column.activeTabFill : (tab1Area.containsMouse ? column.hoverFill : "transparent")
-          border.width: 1
-          border.color: root.activeTab === 1 ? Commons.Color.popups.accent : column.subtleBorder
 
           Text {
-            anchors.centerIn: parent
+            visible: root.connected && root.batteryPct >= 0
+            width: parent.width * 0.35 - column.colGap
+            anchors.verticalCenter: parent.verticalCenter
+            horizontalAlignment: Text.AlignRight
             textFormat: Text.PlainText
-            text: strings.t("tab.buttons")
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-            font.bold: root.activeTab === 1
-          }
-
-          MouseArea {
-            id: tab1Area
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.activeTab = 1
-          }
-        }
-      }
-
-      Text {
-        visible: !root.connected
-        width: parent.width
-        wrapMode: Text.WordWrap
-        textFormat: Text.PlainText
-        text: strings.t("subtitle.disconnected")
-        color: Commons.Color.popups.textMuted || Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.body
-      }
-
-      // Profile row (shown on both tabs)
-      Row {
-        visible: root.connected
-        width: parent.width
-        spacing: column.colGap
-
-        Text {
-          width: column.labelWidth
-          anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          text: strings.t("label.profile")
-          color: Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-        }
-
-        Rectangle {
-          width: column.controlWidth
-          height: column.controlHeight
-          radius: Style.cornerRadius
-          color: profileArea.containsMouse ? column.hoverFill : "transparent"
-          border.width: 1
-          border.color: profileArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
-
-          Text {
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: root.activeProfile
+            text: root.batteryCharging
+              ? strings.t("value.charging").arg(Commons.I18n.formatNumber(root.batteryPct))
+              : strings.t("value.percent").arg(Commons.I18n.formatNumber(root.batteryPct))
             color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.body
             font.bold: true
           }
-
-          MouseArea {
-            id: profileArea
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: Qt.PointingHandCursor
-            onClicked: function(mouse) {
-              if (mouse.button === Qt.RightButton) {
-                root.runAction(["set-profile", "auto"])
-                return
-              }
-              var list = root.profiles
-              if (!list || list.length === 0) return
-              var idx = list.indexOf(root.activeProfile)
-              var next = list[(idx + 1) % list.length]
-              root.runAction(["set-profile", next])
-            }
-          }
         }
-      }
 
-      // --- TAB 0: CONTROLS ---
-      Column {
-        visible: root.connected && root.activeTab === 0
-        width: parent.width
-        spacing: Style.space(10)
-
-        // DPI row
+        // Tabs: Controls | Buttons
         Row {
-          visible: root.hasDpi
+          visible: root.connected
           width: parent.width
-          spacing: column.colGap
+          spacing: Style.space(6)
 
-          Text {
-            width: column.labelWidth
-            anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
-            text: strings.t("label.dpi")
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-          }
-
-          Row {
-            width: column.controlWidth
-            height: column.controlHeight
-            spacing: Style.space(6)
-
-            Rectangle {
-              width: column.stepBtnWidth
-              height: column.controlHeight
-              radius: Style.cornerRadius
-              color: dpiDownArea.containsMouse ? column.hoverFill : "transparent"
-              border.width: 1
-              border.color: dpiDownArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
-
-              Text {
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: "−"
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
-                font.bold: true
-              }
-
-              MouseArea {
-                id: dpiDownArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.runAction(["step-dpi", "-200"])
-              }
-            }
+          Rectangle {
+            width: (parent.width - Style.space(6)) / 2
+            height: Style.space(26)
+            radius: Style.cornerRadius
+            color: root.activeTab === 0 ? column.activeTabFill : (tab0Area.containsMouse ? column.hoverFill : "transparent")
+            border.width: 1
+            border.color: root.activeTab === 0 ? Commons.Color.popups.accent : column.subtleBorder
 
             Text {
-              width: parent.width - (column.stepBtnWidth * 2) - (Style.space(6) * 2)
-              anchors.verticalCenter: parent.verticalCenter
-              horizontalAlignment: Text.AlignHCenter
+              anchors.centerIn: parent
               textFormat: Text.PlainText
-              text: Commons.I18n.formatNumber(root.dpi)
+              text: strings.t("tab.controls")
               color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
-              font.bold: true
+              font.bold: root.activeTab === 0
             }
 
-            Rectangle {
-              width: column.stepBtnWidth
-              height: column.controlHeight
-              radius: Style.cornerRadius
-              color: dpiUpArea.containsMouse ? column.hoverFill : "transparent"
-              border.width: 1
-              border.color: dpiUpArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+            MouseArea {
+              id: tab0Area
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.activeTab = 0
+            }
+          }
 
-              Text {
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: "+"
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
-                font.bold: true
-              }
+          Rectangle {
+            width: (parent.width - Style.space(6)) / 2
+            height: Style.space(26)
+            radius: Style.cornerRadius
+            color: root.activeTab === 1 ? column.activeTabFill : (tab1Area.containsMouse ? column.hoverFill : "transparent")
+            border.width: 1
+            border.color: root.activeTab === 1 ? Commons.Color.popups.accent : column.subtleBorder
 
-              MouseArea {
-                id: dpiUpArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.runAction(["step-dpi", "200"])
-              }
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: strings.t("tab.buttons")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: root.activeTab === 1
+            }
+
+            MouseArea {
+              id: tab1Area
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.activeTab = 1
             }
           }
         }
 
-        // SmartShift row
+        Text {
+          visible: !root.connected
+          width: parent.width
+          wrapMode: Text.WordWrap
+          textFormat: Text.PlainText
+          text: strings.t("subtitle.disconnected")
+          color: Commons.Color.popups.textMuted || Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+        }
+
+        // Profile row
         Row {
-          visible: root.hasSmartshift
+          visible: root.connected
           width: parent.width
           spacing: column.colGap
 
@@ -500,7 +441,7 @@ BarWidget {
             width: column.labelWidth
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: strings.t("label.smartshift")
+            text: strings.t("label.profile")
             color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.body
@@ -510,14 +451,14 @@ BarWidget {
             width: column.controlWidth
             height: column.controlHeight
             radius: Style.cornerRadius
-            color: ssArea.containsMouse ? column.hoverFill : "transparent"
+            color: profileArea.containsMouse ? column.hoverFill : "transparent"
             border.width: 1
-            border.color: ssArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+            border.color: profileArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
 
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
-              text: root.smartshiftRatchet ? strings.t("value.ratchet") : strings.t("value.freespin")
+              text: root.activeProfile
               color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
@@ -525,173 +466,132 @@ BarWidget {
             }
 
             MouseArea {
-              id: ssArea
+              id: profileArea
               anchors.fill: parent
               hoverEnabled: true
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
               cursorShape: Qt.PointingHandCursor
-              onClicked: root.runAction(["toggle-smartshift"])
+              onClicked: function(mouse) {
+                if (mouse.button === Qt.RightButton) {
+                  root.runAction(["set-profile", "auto"])
+                  return
+                }
+                var list = root.profiles
+                if (!list || list.length === 0) return
+                var idx = list.indexOf(root.activeProfile)
+                var next = list[(idx + 1) % list.length]
+                root.runAction(["set-profile", next])
+              }
             }
           }
         }
 
-        // Natural / Inverted Scroll row
-        Row {
-          visible: root.hasScrollInvert
+        // --- TAB 0: CONTROLS ---
+        Column {
+          visible: root.connected && root.activeTab === 0
           width: parent.width
-          spacing: column.colGap
+          spacing: Style.space(10)
 
-          Text {
-            width: column.labelWidth
-            anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
-            text: strings.t("label.scrollInvert")
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-          }
-
-          Rectangle {
-            width: column.controlWidth
-            height: column.controlHeight
-            radius: Style.cornerRadius
-            color: scArea.containsMouse ? column.hoverFill : "transparent"
-            border.width: 1
-            border.color: scArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
-
-            Text {
-              anchors.centerIn: parent
-              textFormat: Text.PlainText
-              text: root.scrollInvert ? strings.t("value.on") : strings.t("value.off")
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              font.bold: true
-            }
-
-            MouseArea {
-              id: scArea
-              anchors.fill: parent
-              hoverEnabled: true
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.runAction(["toggle-scroll-invert"])
-            }
-          }
-        }
-
-        // Haptic row
-        Row {
-          visible: root.hasHaptic
-          width: parent.width
-          spacing: column.colGap
-
-          Text {
-            width: column.labelWidth
-            anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
-            text: strings.t("label.haptic")
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-          }
-
+          // DPI row
           Row {
-            width: column.controlWidth
-            height: column.controlHeight
-            spacing: Style.space(6)
-
-            Rectangle {
-              width: column.stepBtnWidth
-              height: column.controlHeight
-              radius: Style.cornerRadius
-              color: hapDownArea.containsMouse ? column.hoverFill : "transparent"
-              border.width: 1
-              border.color: hapDownArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
-
-              Text {
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: "−"
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
-                font.bold: true
-              }
-
-              MouseArea {
-                id: hapDownArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.runAction(["step-haptic", "-20"])
-              }
-            }
-
-            Text {
-              width: parent.width - (column.stepBtnWidth * 2) - (Style.space(6) * 2)
-              anchors.verticalCenter: parent.verticalCenter
-              horizontalAlignment: Text.AlignHCenter
-              textFormat: Text.PlainText
-              text: root.hapticLevel <= 0
-                ? strings.t("value.off")
-                : strings.t("value.percent").arg(Commons.I18n.formatNumber(root.hapticLevel))
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              font.bold: true
-            }
-
-            Rectangle {
-              width: column.stepBtnWidth
-              height: column.controlHeight
-              radius: Style.cornerRadius
-              color: hapUpArea.containsMouse ? column.hoverFill : "transparent"
-              border.width: 1
-              border.color: hapUpArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
-
-              Text {
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: "+"
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
-                font.bold: true
-              }
-
-              MouseArea {
-                id: hapUpArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.runAction(["step-haptic", "20"])
-              }
-            }
-          }
-        }
-      }
-
-      // --- TAB 1: BUTTONS ---
-      Column {
-        visible: root.connected && root.activeTab === 1
-        width: parent.width
-        spacing: Style.space(8)
-
-        Repeater {
-          model: root.deviceControls.length > 0 ? root.deviceControls : root.buttonSlots
-
-          Row {
-            width: column.width
+            visible: root.hasDpi
+            width: parent.width
             spacing: column.colGap
-
-            readonly property string slotId: modelData.slug ? String(modelData.slug) : String(modelData.id)
-            readonly property string slotLabel: modelData.name ? String(modelData.name) : strings.t(modelData.labelKey)
 
             Text {
               width: column.labelWidth
               anchors.verticalCenter: parent.verticalCenter
-              elide: Text.ElideRight
               textFormat: Text.PlainText
-              text: parent.slotLabel
+              text: strings.t("label.dpi")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            Row {
+              width: column.controlWidth
+              height: column.controlHeight
+              spacing: Style.space(6)
+
+              Rectangle {
+                width: column.stepBtnWidth
+                height: column.controlHeight
+                radius: Style.cornerRadius
+                color: dpiDownArea.containsMouse ? column.hoverFill : "transparent"
+                border.width: 1
+                border.color: dpiDownArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "−"
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+
+                MouseArea {
+                  id: dpiDownArea
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.runAction(["step-dpi", "-200"])
+                }
+              }
+
+              Text {
+                width: parent.width - (column.stepBtnWidth * 2) - (Style.space(6) * 2)
+                anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                text: Commons.I18n.formatNumber(root.dpi)
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+
+              Rectangle {
+                width: column.stepBtnWidth
+                height: column.controlHeight
+                radius: Style.cornerRadius
+                color: dpiUpArea.containsMouse ? column.hoverFill : "transparent"
+                border.width: 1
+                border.color: dpiUpArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "+"
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+
+                MouseArea {
+                  id: dpiUpArea
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.runAction(["step-dpi", "200"])
+                }
+              }
+            }
+          }
+
+          // SmartShift row
+          Row {
+            visible: root.hasSmartshift
+            width: parent.width
+            spacing: column.colGap
+
+            Text {
+              width: column.labelWidth
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: strings.t("label.smartshift")
               color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
@@ -701,80 +601,458 @@ BarWidget {
               width: column.controlWidth
               height: column.controlHeight
               radius: Style.cornerRadius
-              color: btnArea.containsMouse ? column.hoverFill : "transparent"
+              color: ssArea.containsMouse ? column.hoverFill : "transparent"
               border.width: 1
-              border.color: btnArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: ssArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
-                width: parent.width - Style.space(10)
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
                 textFormat: Text.PlainText
-                text: root.buttonLabel(parent.parent.slotId)
+                text: root.smartshiftRatchet ? strings.t("value.ratchet") : strings.t("value.freespin")
                 color: Commons.Color.popups.text
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
-                font.bold: !!(root.buttonMap && root.buttonMap[parent.parent.slotId])
+                font.bold: true
               }
 
               MouseArea {
-                id: btnArea
+                id: ssArea
                 anchors.fill: parent
                 hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
-                onClicked: function(mouse) {
-                  var sid = parent.parent.slotId
-                  if (mouse.button === Qt.RightButton) {
-                    root.cycleButton(sid, true)
-                    return
-                  }
-                  root.close()
-                  if (root.bar) {
-                    root.bar.run("omarchy-logi-gui --profile " + JSON.stringify(root.activeProfile) + " --button " + JSON.stringify(sid))
-                  }
+                onClicked: root.runAction(["toggle-smartshift"])
+              }
+            }
+          }
+
+          // Natural Scroll row
+          Row {
+            visible: root.hasScrollInvert
+            width: parent.width
+            spacing: column.colGap
+
+            Text {
+              width: column.labelWidth
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: strings.t("label.scrollInvert")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            Rectangle {
+              width: column.controlWidth
+              height: column.controlHeight
+              radius: Style.cornerRadius
+              color: scArea.containsMouse ? column.hoverFill : "transparent"
+              border.width: 1
+              border.color: scArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: root.scrollInvert ? strings.t("value.on") : strings.t("value.off")
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+
+              MouseArea {
+                id: scArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.runAction(["toggle-scroll-invert"])
+              }
+            }
+          }
+
+          // Haptic row
+          Row {
+            visible: root.hasHaptic
+            width: parent.width
+            spacing: column.colGap
+
+            Text {
+              width: column.labelWidth
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: strings.t("label.haptic")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            Row {
+              width: column.controlWidth
+              height: column.controlHeight
+              spacing: Style.space(6)
+
+              Rectangle {
+                width: column.stepBtnWidth
+                height: column.controlHeight
+                radius: Style.cornerRadius
+                color: hapDownArea.containsMouse ? column.hoverFill : "transparent"
+                border.width: 1
+                border.color: hapDownArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "−"
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+
+                MouseArea {
+                  id: hapDownArea
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.runAction(["step-haptic", "-20"])
+                }
+              }
+
+              Text {
+                width: parent.width - (column.stepBtnWidth * 2) - (Style.space(6) * 2)
+                anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                text: root.hapticLevel <= 0
+                  ? strings.t("value.off")
+                  : strings.t("value.percent").arg(Commons.I18n.formatNumber(root.hapticLevel))
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+
+              Rectangle {
+                width: column.stepBtnWidth
+                height: column.controlHeight
+                radius: Style.cornerRadius
+                color: hapUpArea.containsMouse ? column.hoverFill : "transparent"
+                border.width: 1
+                border.color: hapUpArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "+"
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+
+                MouseArea {
+                  id: hapUpArea
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.runAction(["step-haptic", "20"])
                 }
               }
             }
           }
         }
 
-        Text {
+        // --- TAB 1: BUTTONS LIST ---
+        Column {
+          visible: root.connected && root.activeTab === 1
           width: parent.width
-          horizontalAlignment: Text.AlignHCenter
-          textFormat: Text.PlainText
-          text: strings.t("hint.buttons")
-          color: Commons.Color.popups.textMuted || Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Math.max(10, Style.font.body - 2)
-        }
+          spacing: Style.space(8)
 
-        Rectangle {
-          width: parent.width
-          height: column.controlHeight
-          radius: Style.cornerRadius
-          color: editCfgArea.containsMouse ? column.hoverFill : "transparent"
-          border.width: 1
-          border.color: editCfgArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+          Repeater {
+            model: root.deviceControls.length > 0 ? root.deviceControls : root.buttonSlots
+
+            Row {
+              width: column.width
+              spacing: column.colGap
+
+              readonly property string slotId: String(modelData.slug)
+              readonly property string slotLabel: String(modelData.name)
+
+              Text {
+                width: column.labelWidth
+                anchors.verticalCenter: parent.verticalCenter
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: parent.slotLabel
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
+
+              Rectangle {
+                width: column.controlWidth
+                height: column.controlHeight
+                radius: Style.cornerRadius
+                color: btnArea.containsMouse ? column.hoverFill : "transparent"
+                border.width: 1
+                border.color: btnArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+                Text {
+                  anchors.centerIn: parent
+                  width: parent.width - Style.space(10)
+                  horizontalAlignment: Text.AlignHCenter
+                  elide: Text.ElideRight
+                  textFormat: Text.PlainText
+                  text: root.buttonLabel(parent.parent.slotId)
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.body
+                  font.bold: !!(root.buttonMap && root.buttonMap[parent.parent.slotId])
+                }
+
+                MouseArea {
+                  id: btnArea
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  acceptedButtons: Qt.LeftButton | Qt.RightButton
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: function(mouse) {
+                    var sid = parent.parent.slotId
+                    var slabel = parent.parent.slotLabel
+                    if (mouse.button === Qt.RightButton) {
+                      root.runAction(["set-button", root.activeProfile, sid, "native"])
+                      return
+                    }
+                    root.openEditor(sid, slabel)
+                  }
+                }
+              }
+            }
+          }
 
           Text {
-            anchors.centerIn: parent
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
-            text: strings.t("action.editConfig")
+            text: strings.t("hint.buttons")
+            color: Commons.Color.popups.textMuted || Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Math.max(10, Style.font.body - 2)
+          }
+        }
+      }
+
+      // ================= INLINE BUTTON EDITOR VIEW =================
+      Column {
+        visible: root.editingButtonId !== ""
+        width: parent.width
+        spacing: Style.space(8)
+
+        // Editor header: Back + Button Name
+        Row {
+          width: parent.width
+          spacing: Style.space(8)
+
+          Rectangle {
+            width: Style.space(66)
+            height: Style.space(26)
+            radius: Style.cornerRadius
+            color: backBtnArea.containsMouse ? column.hoverFill : "transparent"
+            border.width: 1
+            border.color: backBtnArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: strings.t("editor.back")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            MouseArea {
+              id: backBtnArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: {
+                root.recordingKeys = false
+                root.editingButtonId = ""
+              }
+            }
+          }
+
+          Text {
+            width: parent.width - Style.space(74)
+            anchors.verticalCenter: parent.verticalCenter
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            text: root.editingButtonLabel + " (" + root.activeProfile + ")"
             color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.body
+            font.bold: true
+          }
+        }
+
+        // Custom Shortcut / Command Input + Record + Save
+        Rectangle {
+          width: parent.width
+          height: Style.space(30)
+          radius: Style.cornerRadius
+          color: "transparent"
+          border.width: 1
+          border.color: (actionInput.activeFocus || root.recordingKeys) ? Commons.Color.popups.accent : column.subtleBorder
+
+          TextInput {
+            id: actionInput
+            anchors.fill: parent
+            anchors.margins: Style.space(6)
+            verticalAlignment: TextInput.AlignVCenter
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+            clip: true
+            text: root.draftAction
+            onTextEdited: root.draftAction = text
+            Keys.onReturnPressed: root.saveButtonAction(root.draftAction)
+            Keys.onEnterPressed: root.saveButtonAction(root.draftAction)
+            Keys.onPressed: function(event) {
+              if (!root.recordingKeys) return
+              var combo = root.keyEventToCombo(event)
+              event.accepted = true
+              if (combo) {
+                root.draftAction = combo
+                root.recordingKeys = false
+              }
+            }
           }
 
-          MouseArea {
-            id: editCfgArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-              root.close()
-              if (root.bar) root.bar.run("omarchy-logi-gui --profile " + JSON.stringify(root.activeProfile))
+          Text {
+            visible: actionInput.text.length === 0 && !actionInput.activeFocus
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.leftMargin: Style.space(6)
+            textFormat: Text.PlainText
+            text: strings.t("editor.placeholder")
+            color: Commons.Color.popups.textMuted || Commons.Color.popups.text
+            opacity: 0.55
+            font.family: Style.font.family
+            font.pixelSize: Math.max(10, Style.font.body - 1)
+          }
+        }
+
+        // Record & Save buttons
+        Row {
+          width: parent.width
+          spacing: Style.space(6)
+
+          Rectangle {
+            width: (parent.width - Style.space(6)) / 2
+            height: Style.space(26)
+            radius: Style.cornerRadius
+            color: root.recordingKeys ? column.activeTabFill : (recArea.containsMouse ? column.hoverFill : "transparent")
+            border.width: 1
+            border.color: (root.recordingKeys || recArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: root.recordingKeys ? strings.t("editor.recording") : strings.t("editor.record")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: root.recordingKeys
+            }
+
+            MouseArea {
+              id: recArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: {
+                root.recordingKeys = !root.recordingKeys
+                if (root.recordingKeys) actionInput.forceActiveFocus()
+              }
+            }
+          }
+
+          Rectangle {
+            width: (parent.width - Style.space(6)) / 2
+            height: Style.space(26)
+            radius: Style.cornerRadius
+            color: saveArea.containsMouse ? column.activeTabFill : column.hoverFill
+            border.width: 1
+            border.color: Commons.Color.popups.accent
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: strings.t("editor.save")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
+
+            MouseArea {
+              id: saveArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.saveButtonAction(root.draftAction)
+            }
+          }
+        }
+
+        // Quick Actions section label
+        Text {
+          width: parent.width
+          textFormat: Text.PlainText
+          text: strings.t("editor.quickActions")
+          color: Commons.Color.popups.textMuted || Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Math.max(10, Style.font.body - 1)
+          font.bold: true
+        }
+
+        // 2-column grid of Quick Actions
+        Grid {
+          width: parent.width
+          columns: 2
+          spacing: Style.space(6)
+
+          Repeater {
+            model: root.quickActions
+
+            Rectangle {
+              width: (column.width - Style.space(6)) / 2
+              height: Style.space(26)
+              radius: Style.cornerRadius
+              readonly property bool isSelected: (root.draftAction === modelData.value) || (modelData.value === "native" && root.draftAction === "")
+              color: isSelected ? column.activeTabFill : (qaArea.containsMouse ? column.hoverFill : "transparent")
+              border.width: 1
+              border.color: (isSelected || qaArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
+
+              Text {
+                anchors.centerIn: parent
+                width: parent.width - Style.space(8)
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: modelData.label
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Math.max(11, Style.font.body - 1)
+                font.bold: parent.isSelected
+              }
+
+              MouseArea {
+                id: qaArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.saveButtonAction(modelData.value)
+              }
             }
           }
         }
