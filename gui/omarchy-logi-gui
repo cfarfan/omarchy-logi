@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+"""Logi Options-style GTK4/Libadwaita configurator for omarchy-logi."""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, Gtk
+
+BUTTONS = [
+    ("back", "Back Button", "Side rear thumb button"),
+    ("forward", "Forward Button", "Side front thumb button"),
+    ("gesture", "Gesture / Thumb Button", "Thumb rest button"),
+    ("haptic", "Haptic / Actions Button", "Force-sensing thumb button"),
+    ("middle", "Middle Button", "Scroll wheel click"),
+]
+
+QUICK_ACTIONS = [
+    ("Workspace Next", "exec:hyprctl dispatch workspace r+1"),
+    ("Workspace Previous", "exec:hyprctl dispatch workspace r-1"),
+    ("Omarchy Menu", "exec:omarchy-menu toggle root"),
+    ("Screenshot", "exec:omarchy-capture-screenshot"),
+    ("Play / Pause Media", "PlayPause"),
+    ("Next Track", "NextSong"),
+    ("Previous Track", "PreviousSong"),
+    ("Mute Audio", "Mute"),
+    ("Volume Up", "VolumeUp"),
+    ("Volume Down", "VolumeDown"),
+    ("Close Window", "Super+W"),
+    ("Toggle Fullscreen", "Super+F"),
+    ("Lock Screen", "exec:omarchy system lock"),
+    ("Copy (Ctrl+C)", "Ctrl+C"),
+    ("Paste (Ctrl+V)", "Ctrl+V"),
+    ("Browser Back (Alt+Left)", "Alt+Left"),
+    ("Browser Forward (Alt+Right)", "Alt+Right"),
+    ("Next Tab (Ctrl+Tab)", "Ctrl+Tab"),
+    ("Previous Tab (Ctrl+Shift+Tab)", "Ctrl+Shift+Tab"),
+]
+
+KEYVAL_MAP = {
+    Gdk.KEY_Escape: "Esc",
+    Gdk.KEY_Return: "Enter",
+    Gdk.KEY_KP_Enter: "Enter",
+    Gdk.KEY_Tab: "Tab",
+    Gdk.KEY_ISO_Left_Tab: "Tab",
+    Gdk.KEY_BackSpace: "Backspace",
+    Gdk.KEY_space: "Space",
+    Gdk.KEY_Left: "Left",
+    Gdk.KEY_Right: "Right",
+    Gdk.KEY_Up: "Up",
+    Gdk.KEY_Down: "Down",
+    Gdk.KEY_Home: "Home",
+    Gdk.KEY_End: "End",
+    Gdk.KEY_Page_Up: "PageUp",
+    Gdk.KEY_Page_Down: "PageDown",
+    Gdk.KEY_Insert: "Insert",
+    Gdk.KEY_Delete: "Delete",
+    Gdk.KEY_period: "Period",
+    Gdk.KEY_comma: "Comma",
+    Gdk.KEY_slash: "Slash",
+    Gdk.KEY_backslash: "Backslash",
+    Gdk.KEY_minus: "Minus",
+    Gdk.KEY_equal: "Equal",
+    Gdk.KEY_grave: "Grave",
+    Gdk.KEY_semicolon: "Semicolon",
+    Gdk.KEY_apostrophe: "Apostrophe",
+    Gdk.KEY_bracketleft: "LeftBrace",
+    Gdk.KEY_bracketright: "RightBrace",
+}
+for _i in range(1, 13):
+    KEYVAL_MAP[getattr(Gdk, f"KEY_F{_i}")] = f"F{_i}"
+
+MODIFIER_KEYS = {
+    Gdk.KEY_Control_L,
+    Gdk.KEY_Control_R,
+    Gdk.KEY_Shift_L,
+    Gdk.KEY_Shift_R,
+    Gdk.KEY_Alt_L,
+    Gdk.KEY_Alt_R,
+    Gdk.KEY_Super_L,
+    Gdk.KEY_Super_R,
+    Gdk.KEY_Meta_L,
+    Gdk.KEY_Meta_R,
+}
+
+
+def config_path() -> Path:
+    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "omarchy-logi" / "config.toml"
+
+
+def load_config() -> dict:
+    p = config_path()
+    if not p.exists():
+        return {"default": {}, "profile": []}
+    with open(p, "rb") as f:
+        data = tomllib.load(f)
+    data.setdefault("default", {})
+    data.setdefault("profile", [])
+    return data
+
+
+def _toml_str(val: str) -> str:
+    escaped = val.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def save_config(data: dict) -> None:
+    lines = ["# omarchy-logi configuration\n"]
+    default = data.get("default", {})
+    lines.append("[default]")
+    for k in ("dpi", "smartshift_threshold", "smartshift_torque", "haptic"):
+        if k in default and default[k] is not None:
+            lines.append(f"{k} = {int(default[k])}")
+    if default.get("smartshift"):
+        lines.append(f"smartshift = {_toml_str(default['smartshift'])}")
+    def_btns = default.get("buttons") or {}
+    if def_btns:
+        lines.append("")
+        lines.append("[default.buttons]")
+        for bk, bv in sorted(def_btns.items()):
+            if bv:
+                lines.append(f"{bk} = {_toml_str(bv)}")
+
+    for prof in data.get("profile", []):
+        lines.append("")
+        lines.append("[[profile]]")
+        lines.append(f"name = {_toml_str(prof['name'])}")
+        if prof.get("class"):
+            lines.append(f"class = {_toml_str(prof['class'])}")
+        if prof.get("title"):
+            lines.append(f"title = {_toml_str(prof['title'])}")
+        for k in ("dpi", "smartshift_threshold", "smartshift_torque", "haptic"):
+            if k in prof and prof[k] is not None:
+                lines.append(f"{k} = {int(prof[k])}")
+        if prof.get("smartshift"):
+            lines.append(f"smartshift = {_toml_str(prof['smartshift'])}")
+        btns = prof.get("buttons") or {}
+        if btns:
+            lines.append("")
+            lines.append("[profile.buttons]")
+            for bk, bv in sorted(btns.items()):
+                if bv:
+                    lines.append(f"{bk} = {_toml_str(bv)}")
+
+    p = config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    subprocess.run(["omarchy-logi", "reload"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def list_open_window_classes() -> list[str]:
+    try:
+        out = subprocess.check_output(["hyprctl", "clients", "-j"], text=True, timeout=2)
+        clients = json.loads(out)
+        classes = sorted({c.get("class", "").strip() for c in clients if c.get("class", "").strip()})
+        return classes
+    except Exception:
+        return []
+
+
+def format_combo(keyval: int, state: Gdk.ModifierType) -> str | None:
+    if keyval in MODIFIER_KEYS:
+        return None
+    parts = []
+    if state & Gdk.ModifierType.SUPER_MASK:
+        parts.append("Super")
+    if state & Gdk.ModifierType.CONTROL_MASK:
+        parts.append("Ctrl")
+    if state & Gdk.ModifierType.ALT_MASK:
+        parts.append("Alt")
+    if state & Gdk.ModifierType.SHIFT_MASK:
+        parts.append("Shift")
+
+    if keyval in KEYVAL_MAP:
+        key_name = KEYVAL_MAP[keyval]
+    else:
+        uni = Gdk.keyval_to_unicode(keyval)
+        if uni and chr(uni).isalnum():
+            key_name = chr(uni).upper()
+        else:
+            return None
+    parts.append(key_name)
+    return "+".join(parts)
+
+
+class ButtonEditDialog(Adw.Window):
+    def __init__(self, parent, profile_name: str, btn_id: str, btn_title: str, current_value: str, on_save):
+        super().__init__(transient_for=parent, modal=True, title=f"{btn_title} ({profile_name})")
+        self.set_default_size(460, 380)
+        self.on_save = on_save
+        self.recording = False
+        self.current_value = current_value or ""
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        toolbar.add_top_bar(header)
+
+        page = Adw.PreferencesPage()
+
+        # Action Type Group
+        type_group = Adw.PreferencesGroup(title="Action Type")
+        self.type_row = Adw.ComboRow(title="Mode")
+        self.type_row.set_model(Gtk.StringList.new(["Native (Default)", "Keybinding / Combo", "Quick Action", "Run Command"]))
+        type_group.add(self.type_row)
+        page.add(type_group)
+
+        # Keybinding Group
+        self.combo_group = Adw.PreferencesGroup(
+            title="Keybinding / Combo",
+            description="Click Record and press any key or shortcut (e.g. Ctrl+Shift+T, H, Super+1).",
+        )
+        self.combo_entry = Adw.EntryRow(title="Shortcut")
+        self.record_btn = Gtk.Button(label="Record")
+        self.record_btn.set_valign(Gtk.Align.CENTER)
+        self.record_btn.add_css_class("suggested-action")
+        self.record_btn.connect("clicked", self._toggle_recording)
+        self.combo_entry.add_suffix(self.record_btn)
+        self.combo_group.add(self.combo_entry)
+        page.add(self.combo_group)
+
+        # Quick Actions Group
+        self.quick_group = Adw.PreferencesGroup(title="Quick Action")
+        self.quick_row = Adw.ComboRow(title="Action")
+        self.quick_row.set_model(Gtk.StringList.new([label for label, _ in QUICK_ACTIONS]))
+        self.quick_group.add(self.quick_row)
+        page.add(self.quick_group)
+
+        # Command Group
+        self.cmd_group = Adw.PreferencesGroup(
+            title="Shell Command",
+            description="Runs via sh -c when the button is pressed.",
+        )
+        self.cmd_entry = Adw.EntryRow(title="Command")
+        self.cmd_group.add(self.cmd_entry)
+        page.add(self.cmd_group)
+
+        # Footer Save / Cancel
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_box.set_margin_top(12)
+        btn_box.set_margin_bottom(12)
+        btn_box.set_margin_start(16)
+        btn_box.set_margin_end(16)
+        btn_box.set_halign(Gtk.Align.END)
+
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: self.close())
+        save_btn = Gtk.Button(label="Save")
+        save_btn.add_css_class("suggested-action")
+        save_btn.connect("clicked", self._on_save_clicked)
+        btn_box.append(cancel_btn)
+        btn_box.append(save_btn)
+
+        toolbar.set_content(page)
+        toolbar.add_bottom_bar(btn_box)
+        self.set_content(toolbar)
+
+        # Capture key presses when recording
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+
+        self.type_row.connect("notify::selected", lambda *_: self._sync_visibility())
+        self._load_initial()
+
+    def _load_initial(self):
+        val = self.current_value.strip()
+        quick_values = [v for _, v in QUICK_ACTIONS]
+        if not val:
+            self.type_row.set_selected(0)
+        elif val in quick_values:
+            self.type_row.set_selected(2)
+            self.quick_row.set_selected(quick_values.index(val))
+        elif val.startswith("exec:"):
+            self.type_row.set_selected(3)
+            self.cmd_entry.set_text(val[5:].strip())
+        else:
+            self.type_row.set_selected(1)
+            self.combo_entry.set_text(val)
+        self._sync_visibility()
+
+    def _sync_visibility(self):
+        idx = self.type_row.get_selected()
+        self.combo_group.set_visible(idx == 1)
+        self.quick_group.set_visible(idx == 2)
+        self.cmd_group.set_visible(idx == 3)
+
+    def _toggle_recording(self, *_):
+        self.recording = not self.recording
+        self.record_btn.set_label("Press keys..." if self.recording else "Record")
+
+    def _on_key_pressed(self, _ctrl, keyval, _keycode, state):
+        if not self.recording:
+            return False
+        combo = format_combo(keyval, state)
+        if combo:
+            self.combo_entry.set_text(combo)
+            self.recording = False
+            self.record_btn.set_label("Record")
+            return True
+        return True
+
+    def _on_save_clicked(self, *_):
+        idx = self.type_row.get_selected()
+        if idx == 0:
+            val = ""
+        elif idx == 1:
+            val = self.combo_entry.get_text().strip()
+        elif idx == 2:
+            val = QUICK_ACTIONS[self.quick_row.get_selected()][1]
+        else:
+            cmd = self.cmd_entry.get_text().strip()
+            val = f"exec:{cmd}" if cmd else ""
+        self.on_save(val)
+        self.close()
+
+
+class NewProfileDialog(Adw.Window):
+    def __init__(self, parent, on_create):
+        super().__init__(transient_for=parent, modal=True, title="New App Profile")
+        self.set_default_size(440, 300)
+        self.on_create = on_create
+
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(Adw.HeaderBar())
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(
+            title="Application Matching",
+            description="Pick an open window or enter a Hyprland window class regex.",
+        )
+
+        self.name_entry = Adw.EntryRow(title="Profile Name")
+        group.add(self.name_entry)
+
+        open_classes = list_open_window_classes()
+        if open_classes:
+            self.win_row = Adw.ComboRow(title="Open Windows")
+            self.win_row.set_model(Gtk.StringList.new(["(Custom)"] + open_classes))
+            self.win_row.connect("notify::selected", self._on_pick_window, open_classes)
+            group.add(self.win_row)
+
+        self.class_entry = Adw.EntryRow(title="Window Class Regex")
+        group.add(self.class_entry)
+        page.add(group)
+
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_box.set_margin_top(12)
+        btn_box.set_margin_bottom(12)
+        btn_box.set_margin_start(16)
+        btn_box.set_margin_end(16)
+        btn_box.set_halign(Gtk.Align.END)
+
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: self.close())
+        create_btn = Gtk.Button(label="Create")
+        create_btn.add_css_class("suggested-action")
+        create_btn.connect("clicked", self._on_create_clicked)
+        btn_box.append(cancel_btn)
+        btn_box.append(create_btn)
+
+        toolbar.set_content(page)
+        toolbar.add_bottom_bar(btn_box)
+        self.set_content(toolbar)
+
+    def _on_pick_window(self, row, _param, classes):
+        idx = row.get_selected()
+        if idx > 0:
+            cls = classes[idx - 1]
+            self.class_entry.set_text(f"(?i){cls}")
+            if not self.name_entry.get_text().strip():
+                self.name_entry.set_text(cls)
+
+    def _on_create_clicked(self, *_):
+        name = self.name_entry.get_text().strip()
+        cls = self.class_entry.get_text().strip()
+        if name and cls:
+            self.on_create(name, cls)
+            self.close()
+
+
+class LogiConfigWindow(Adw.ApplicationWindow):
+    def __init__(self, app, initial_profile: str | None = None, initial_button: str | None = None):
+        super().__init__(application=app, title="Logitech Mouse Settings")
+        self.set_default_size(560, 620)
+        self.cfg = load_config()
+        self.selected_profile = initial_profile or "default"
+        self._syncing = False
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+
+        add_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="New App Profile")
+        add_btn.connect("clicked", self._open_new_profile)
+        header.pack_start(add_btn)
+
+        self.del_btn = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Delete Selected Profile")
+        self.del_btn.connect("clicked", self._delete_profile)
+        header.pack_end(self.del_btn)
+
+        toolbar.add_top_bar(header)
+
+        page = Adw.PreferencesPage()
+
+        # Profile Selector Group
+        prof_group = Adw.PreferencesGroup(title="Profile")
+        self.prof_row = Adw.ComboRow(title="Active Profile to Edit")
+        self.prof_row.connect("notify::selected", self._on_profile_selected)
+        prof_group.add(self.prof_row)
+        page.add(prof_group)
+
+        # Hardware Settings Group
+        hw_group = Adw.PreferencesGroup(title="Sensor & Scroll")
+        self.dpi_row = Adw.SpinRow.new_with_range(200, 8000, 100)
+        self.dpi_row.set_title("DPI Sensitivity")
+        self.dpi_row.connect("notify::value", self._on_hw_changed)
+        hw_group.add(self.dpi_row)
+
+        self.ss_row = Adw.ComboRow(title="SmartShift Mode")
+        self.ss_row.set_model(Gtk.StringList.new(["Unchanged", "Ratchet", "Free-spin"]))
+        self.ss_row.connect("notify::selected", self._on_hw_changed)
+        hw_group.add(self.ss_row)
+
+        self.haptic_row = Adw.SpinRow.new_with_range(0, 100, 10)
+        self.haptic_row.set_title("Haptic Feedback (%)")
+        self.haptic_row.connect("notify::value", self._on_hw_changed)
+        hw_group.add(self.haptic_row)
+        page.add(hw_group)
+
+        # Buttons Group
+        btn_group = Adw.PreferencesGroup(
+            title="Extra Buttons",
+            description="Click any button to record a shortcut, pick a quick action, or run a command.",
+        )
+        self.btn_rows = {}
+        for btn_id, title, subtitle in BUTTONS:
+            row = Adw.ActionRow(title=title, subtitle=subtitle)
+            row.set_activatable(True)
+            badge = Gtk.Label(label="Native")
+            badge.add_css_class("dim-label")
+            row.add_suffix(badge)
+            row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+            row.connect("activated", self._open_button_dialog, btn_id, title)
+            btn_group.add(row)
+            self.btn_rows[btn_id] = (row, badge)
+        page.add(btn_group)
+
+        toolbar.set_content(page)
+        self.set_content(toolbar)
+
+        self._rebuild_profile_list()
+        if initial_button and initial_button in self.btn_rows:
+            title = dict((b[0], b[1]) for b in BUTTONS)[initial_button]
+            self._open_button_dialog(None, initial_button, title)
+
+    def _profile_names(self) -> list[str]:
+        return ["default"] + [p["name"] for p in self.cfg.get("profile", [])]
+
+    def _current_dict(self) -> dict:
+        if self.selected_profile == "default":
+            return self.cfg.setdefault("default", {})
+        for p in self.cfg.get("profile", []):
+            if p["name"].lower() == self.selected_profile.lower():
+                return p
+        return self.cfg.setdefault("default", {})
+
+    def _rebuild_profile_list(self):
+        self._syncing = True
+        names = self._profile_names()
+        self.prof_row.set_model(Gtk.StringList.new(names))
+        idx = 0
+        for i, n in enumerate(names):
+            if n.lower() == self.selected_profile.lower():
+                idx = i
+                self.selected_profile = n
+                break
+        self.prof_row.set_selected(idx)
+        self._syncing = False
+        self._load_profile_fields()
+
+    def _load_profile_fields(self):
+        self._syncing = True
+        d = self._current_dict()
+        self.del_btn.set_sensitive(self.selected_profile != "default")
+
+        default_dpi = self.cfg.get("default", {}).get("dpi", 1200)
+        self.dpi_row.set_value(int(d.get("dpi", default_dpi)))
+
+        ss = (d.get("smartshift") or "").lower()
+        self.ss_row.set_selected(1 if ss == "ratchet" else 2 if ss == "freespin" else 0)
+
+        default_hap = self.cfg.get("default", {}).get("haptic", 60)
+        self.haptic_row.set_value(int(d.get("haptic", default_hap)))
+
+        btns = d.get("buttons") or {}
+        for btn_id, (_row, badge) in self.btn_rows.items():
+            val = btns.get(btn_id, "")
+            if not val:
+                badge.set_label("Native")
+                badge.add_css_class("dim-label")
+            else:
+                label = val[5:] if val.startswith("exec:") else val
+                badge.set_label(label)
+                badge.remove_css_class("dim-label")
+        self._syncing = False
+
+    def _on_profile_selected(self, row, _param):
+        if self._syncing:
+            return
+        names = self._profile_names()
+        idx = row.get_selected()
+        if 0 <= idx < len(names):
+            self.selected_profile = names[idx]
+            self._load_profile_fields()
+
+    def _on_hw_changed(self, *_):
+        if self._syncing:
+            return
+        d = self._current_dict()
+        d["dpi"] = int(self.dpi_row.get_value())
+        ss_idx = self.ss_row.get_selected()
+        if ss_idx == 1:
+            d["smartshift"] = "ratchet"
+        elif ss_idx == 2:
+            d["smartshift"] = "freespin"
+        else:
+            d.pop("smartshift", None)
+        d["haptic"] = int(self.haptic_row.get_value())
+        save_config(self.cfg)
+
+    def _open_button_dialog(self, _row, btn_id: str, btn_title: str):
+        d = self._current_dict()
+        cur = (d.get("buttons") or {}).get(btn_id, "")
+
+        def on_save(new_val: str):
+            btns = d.setdefault("buttons", {})
+            if new_val:
+                btns[btn_id] = new_val
+            else:
+                btns.pop(btn_id, None)
+            save_config(self.cfg)
+            self._load_profile_fields()
+
+        dlg = ButtonEditDialog(self, self.selected_profile, btn_id, btn_title, cur, on_save)
+        dlg.present()
+
+    def _open_new_profile(self, *_):
+        def on_create(name: str, cls: str):
+            self.cfg.setdefault("profile", []).append({"name": name, "class": cls})
+            save_config(self.cfg)
+            self.selected_profile = name
+            self._rebuild_profile_list()
+
+        NewProfileDialog(self, on_create).present()
+
+    def _delete_profile(self, *_):
+        if self.selected_profile == "default":
+            return
+        self.cfg["profile"] = [
+            p for p in self.cfg.get("profile", []) if p["name"].lower() != self.selected_profile.lower()
+        ]
+        save_config(self.cfg)
+        self.selected_profile = "default"
+        self._rebuild_profile_list()
+
+
+class LogiApp(Adw.Application):
+    def __init__(self, initial_profile, initial_button):
+        super().__init__(application_id="dev.cfarfan.OmarchyLogi", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.initial_profile = initial_profile
+        self.initial_button = initial_button
+
+    def do_activate(self):
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.PREFER_DARK)
+        win = LogiConfigWindow(self, self.initial_profile, self.initial_button)
+        win.present()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="omarchy-logi button & profile configurator")
+    parser.add_argument("--profile", default=None)
+    parser.add_argument("--button", default=None)
+    args, unknown = parser.parse_known_args()
+    app = LogiApp(args.profile, args.button)
+    sys.exit(app.run([sys.argv[0]] + unknown))
+
+
+if __name__ == "__main__":
+    main()

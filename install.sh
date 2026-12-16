@@ -16,6 +16,7 @@ cargo build --release --manifest-path "$REPO_DIR/Cargo.toml"
 
 echo "Installing binary to $BIN_DEST..."
 install -Dm755 "$REPO_DIR/target/release/omarchy-logi" "$BIN_DEST"
+install -Dm755 "$REPO_DIR/gui/omarchy-logi-gui" "$HOME/.local/bin/omarchy-logi-gui"
 
 echo "Installing Omarchy shell plugin to $PLUGIN_DEST..."
 mkdir -p "$(dirname "$PLUGIN_DEST")"

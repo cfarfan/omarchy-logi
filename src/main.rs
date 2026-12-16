@@ -418,9 +418,17 @@ impl DaemonState {
                 HidppEvent::DivertedCids(pressed_vec) => {
                     let pressed: HashSet<u16> = pressed_vec.into_iter().collect();
                     for &cid in pressed.difference(&self.prev_pressed_cids) {
-                        if let Some(combo) = self.active_buttons.get(&cid).cloned() {
-                            if let Some(vkbd) = self.vkbd.as_mut() {
-                                let _ = vkbd.send_combo(&combo);
+                        if let Some(action) = self.active_buttons.get(&cid).cloned() {
+                            if let Some(cmd) = action.strip_prefix("exec:") {
+                                let cmd = cmd.trim().to_string();
+                                if !cmd.is_empty() {
+                                    let _ = std::process::Command::new("sh")
+                                        .arg("-c")
+                                        .arg(cmd)
+                                        .spawn();
+                                }
+                            } else if let Some(vkbd) = self.vkbd.as_mut() {
+                                let _ = vkbd.send_combo(&action);
                             }
                         }
                     }

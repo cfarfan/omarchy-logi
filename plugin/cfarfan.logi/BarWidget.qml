@@ -665,7 +665,14 @@ BarWidget {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
                 onClicked: function(mouse) {
-                  root.cycleButton(modelData.id, mouse.button === Qt.RightButton)
+                  if (mouse.button === Qt.RightButton) {
+                    root.cycleButton(modelData.id, true)
+                    return
+                  }
+                  root.close()
+                  if (root.bar) {
+                    root.bar.run("omarchy-logi-gui --profile " + JSON.stringify(root.activeProfile) + " --button " + JSON.stringify(modelData.id))
+                  }
                 }
               }
             }
@@ -706,7 +713,7 @@ BarWidget {
             cursorShape: Qt.PointingHandCursor
             onClicked: {
               root.close()
-              if (root.bar) root.bar.run("omarchy-launch-editor ~/.config/omarchy-logi/config.toml")
+              if (root.bar) root.bar.run("omarchy-logi-gui --profile " + JSON.stringify(root.activeProfile))
             }
           }
         }
