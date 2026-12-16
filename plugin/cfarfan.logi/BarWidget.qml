@@ -94,7 +94,8 @@ BarWidget {
     id: statusProc
     command: ["omarchy-logi", "status"]
     stdout: StdioCollector {
-      onStreamFinished: root.applyResponse(this.text)
+      waitForEnd: true
+      onStreamFinished: root.applyResponse(text)
     }
     onExited: function() {
       if (root.refreshQueued) {
@@ -107,7 +108,8 @@ BarWidget {
   Process {
     id: actionProc
     stdout: StdioCollector {
-      onStreamFinished: root.applyResponse(this.text)
+      waitForEnd: true
+      onStreamFinished: root.applyResponse(text)
     }
   }
 
