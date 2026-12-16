@@ -21,7 +21,7 @@ BarWidget {
   property bool modCtrl: false
   property bool modAlt: false
   property bool modShift: false
-  property string pickedKey: ""
+  property var pickedKeys: []
 
   property bool connected: false
   property string deviceName: ""
@@ -85,14 +85,37 @@ BarWidget {
   }
 
   function buildCombo() {
-    if (!root.pickedKey) return ""
     var parts = []
     if (root.modSuper) parts.push("Super")
     if (root.modCtrl) parts.push("Ctrl")
     if (root.modAlt) parts.push("Alt")
     if (root.modShift) parts.push("Shift")
-    parts.push(root.pickedKey)
+    if (Array.isArray(root.pickedKeys)) {
+      for (var i = 0; i < root.pickedKeys.length; i++) {
+        parts.push(root.pickedKeys[i])
+      }
+    }
     return parts.join("+")
+  }
+
+  function hasCombo() {
+    return root.buildCombo().length > 0
+  }
+
+  function togglePickedKey(k) {
+    var arr = Array.isArray(root.pickedKeys) ? root.pickedKeys.slice() : []
+    var idx = arr.indexOf(k)
+    if (idx >= 0) arr.splice(idx, 1)
+    else arr.push(k)
+    root.pickedKeys = arr
+  }
+
+  function clearCombo() {
+    root.modSuper = false
+    root.modCtrl = false
+    root.modAlt = false
+    root.modShift = false
+    root.pickedKeys = []
   }
 
   function buttonLabel(btnId) {
@@ -113,7 +136,7 @@ BarWidget {
     root.modCtrl = false
     root.modAlt = false
     root.modShift = false
-    root.pickedKey = ""
+    root.pickedKeys = []
 
     var isQuick = (cur === "")
     for (var i = 0; i < root.quickActions.length; i++) {
@@ -122,6 +145,7 @@ BarWidget {
     if (!isQuick && cur.indexOf("exec:") !== 0) {
       root.editorMode = 1
       var tokens = cur.split("+")
+      var loadedKeys = []
       for (var j = 0; j < tokens.length; j++) {
         var t = tokens[j].trim()
         var tl = t.toLowerCase()
@@ -129,8 +153,9 @@ BarWidget {
         else if (tl === "ctrl") root.modCtrl = true
         else if (tl === "alt") root.modAlt = true
         else if (tl === "shift") root.modShift = true
-        else root.pickedKey = t
+        else if (t.length > 0) loadedKeys.push(t)
       }
+      root.pickedKeys = loadedKeys
     } else {
       root.editorMode = 0
     }
@@ -984,40 +1009,67 @@ BarWidget {
           width: parent.width
           spacing: Style.space(8)
 
-          // Live preview + Save button
+          // Live preview + Clear + Save
           Row {
             width: parent.width
-            spacing: Style.space(6)
+            spacing: Style.space(4)
 
             Rectangle {
-              width: parent.width - Style.space(68)
+              width: parent.width - Style.space(96)
               height: Style.space(28)
               radius: Style.cornerRadius
               color: "transparent"
               border.width: 1
-              border.color: root.pickedKey ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: root.hasCombo() ? Commons.Color.popups.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
-                width: parent.width - Style.space(10)
+                width: parent.width - Style.space(8)
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
-                text: root.pickedKey ? root.buildCombo() : strings.t("editor.noneSelected")
+                text: root.hasCombo() ? root.buildCombo() : strings.t("editor.noneSelected")
                 color: Commons.Color.popups.text
-                opacity: root.pickedKey ? 1.0 : 0.6
+                opacity: root.hasCombo() ? 1.0 : 0.6
                 font.family: Style.font.family
-                font.pixelSize: Style.font.body
-                font.bold: !!root.pickedKey
+                font.pixelSize: Math.max(11, Style.font.body - 1)
+                font.bold: root.hasCombo()
               }
             }
 
             Rectangle {
-              width: Style.space(62)
+              width: Style.space(34)
               height: Style.space(28)
               radius: Style.cornerRadius
-              opacity: root.pickedKey ? 1.0 : 0.45
-              color: saveComboArea.containsMouse && root.pickedKey ? column.activeTabFill : column.hoverFill
+              opacity: root.hasCombo() ? 1.0 : 0.4
+              color: clrComboArea.containsMouse && root.hasCombo() ? column.hoverFill : "transparent"
+              border.width: 1
+              border.color: clrComboArea.containsMouse && root.hasCombo() ? Commons.Color.popups.accent : column.subtleBorder
+
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "✕"
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
+
+              MouseArea {
+                id: clrComboArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: root.hasCombo() ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: if (root.hasCombo()) root.clearCombo()
+              }
+            }
+
+            Rectangle {
+              width: Style.space(54)
+              height: Style.space(28)
+              radius: Style.cornerRadius
+              opacity: root.hasCombo() ? 1.0 : 0.45
+              color: saveComboArea.containsMouse && root.hasCombo() ? column.activeTabFill : column.hoverFill
               border.width: 1
               border.color: Commons.Color.popups.accent
 
@@ -1035,8 +1087,8 @@ BarWidget {
                 id: saveComboArea
                 anchors.fill: parent
                 hoverEnabled: true
-                cursorShape: root.pickedKey ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: if (root.pickedKey) root.saveButtonAction(root.buildCombo())
+                cursorShape: root.hasCombo() ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: if (root.hasCombo()) root.saveButtonAction(root.buildCombo())
               }
             }
           }
@@ -1105,7 +1157,7 @@ BarWidget {
                 width: (column.width - Style.space(20)) / 6
                 height: Style.space(24)
                 radius: Style.cornerRadius
-                readonly property bool isPicked: root.pickedKey === modelData
+                readonly property bool isPicked: Array.isArray(root.pickedKeys) && root.pickedKeys.indexOf(modelData) >= 0
                 color: isPicked ? column.activeTabFill : (keyArea.containsMouse ? column.hoverFill : "transparent")
                 border.width: 1
                 border.color: (isPicked || keyArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
@@ -1128,7 +1180,7 @@ BarWidget {
                   anchors.fill: parent
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onClicked: root.pickedKey = modelData
+                  onClicked: root.togglePickedKey(modelData)
                 }
               }
             }
