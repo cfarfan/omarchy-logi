@@ -1,0 +1,505 @@
+mod config;
+mod hidpp;
+mod hyprland;
+mod ipc;
+mod uinput;
+
+use std::collections::{HashMap, HashSet};
+use std::env;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use config::{AppConfig, ProfileSettings};
+use hidpp::{HidppDevice, cid_from_name, discover_logitech_hidraw};
+use ipc::{DaemonStatus, DeviceStateSnapshot, IpcRequest, IpcResponse, send_request, socket_path};
+use uinput::VirtualKeyboard;
+
+struct DaemonState {
+    config: AppConfig,
+    device: Option<HidppDevice>,
+    snapshot: Option<DeviceStateSnapshot>,
+    active_profile: String,
+    manual_profile: Option<String>,
+    active_window_class: String,
+    active_buttons: HashMap<u16, String>,
+    diverted_cids: HashSet<u16>,
+    prev_pressed_cids: HashSet<u16>,
+    vkbd: Option<VirtualKeyboard>,
+    last_battery_poll: Instant,
+    last_discover_try: Instant,
+}
+
+impl DaemonState {
+    fn new(config: AppConfig) -> Self {
+        let vkbd = match VirtualKeyboard::new() {
+            Ok(v) => Some(v),
+            Err(e) => {
+                eprintln!("Info: /dev/uinput unavailable ({e}); button remapping disabled");
+                None
+            }
+        };
+        Self {
+            config,
+            device: None,
+            snapshot: None,
+            active_profile: "default".into(),
+            manual_profile: None,
+            active_window_class: String::new(),
+            active_buttons: HashMap::new(),
+            diverted_cids: HashSet::new(),
+            prev_pressed_cids: HashSet::new(),
+            vkbd,
+            last_battery_poll: Instant::now() - Duration::from_secs(600),
+            last_discover_try: Instant::now() - Duration::from_secs(60),
+        }
+    }
+
+    fn ensure_device(&mut self) {
+        if self.device.is_some() {
+            // Verify path still exists
+            if let Some(dev) = &self.device {
+                if !dev.info.path.exists() {
+                    eprintln!("Device disconnected: {}", dev.name);
+                    self.device = None;
+                    self.snapshot = None;
+                    self.diverted_cids.clear();
+                }
+            }
+            return;
+        }
+
+        if self.last_discover_try.elapsed() < Duration::from_secs(3) {
+            return;
+        }
+        self.last_discover_try = Instant::now();
+
+        for cand in discover_logitech_hidraw() {
+            match HidppDevice::open(cand.clone()) {
+                Ok(mut dev) => {
+                    eprintln!(
+                        "Connected to {} ({:04X}:{:04X} at {})",
+                        dev.name,
+                        dev.info.vid,
+                        dev.info.pid,
+                        dev.info.path.display()
+                    );
+                    let snap = dev.snapshot();
+                    self.snapshot = Some(snap.into());
+                    self.device = Some(dev);
+                    self.last_battery_poll = Instant::now();
+                    let prof = self.active_profile.clone();
+                    self.apply_profile_by_name(&prof);
+                    break;
+                }
+                Err(_) => continue,
+            }
+        }
+    }
+
+    fn refresh_snapshot(&mut self) {
+        if let Some(dev) = self.device.as_mut() {
+            let snap = dev.snapshot();
+            self.snapshot = Some(snap.into());
+            self.last_battery_poll = Instant::now();
+        }
+    }
+
+    fn profile_names(&self) -> Vec<String> {
+        let mut names = vec!["default".to_string()];
+        for p in &self.config.profile {
+            names.push(p.name.clone());
+        }
+        names
+    }
+
+    fn resolved_settings(&self, name: &str) -> ProfileSettings {
+        let mut merged = self.config.default.clone();
+        if let Some(p) = self.config.profile.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
+            if p.settings.dpi.is_some() {
+                merged.dpi = p.settings.dpi;
+            }
+            if p.settings.smartshift.is_some() {
+                merged.smartshift = p.settings.smartshift.clone();
+            }
+            if p.settings.smartshift_threshold.is_some() {
+                merged.smartshift_threshold = p.settings.smartshift_threshold;
+            }
+            if p.settings.smartshift_torque.is_some() {
+                merged.smartshift_torque = p.settings.smartshift_torque;
+            }
+            if p.settings.haptic.is_some() {
+                merged.haptic = p.settings.haptic;
+            }
+            for (k, v) in &p.settings.buttons {
+                merged.buttons.insert(k.clone(), v.clone());
+            }
+        }
+        merged
+    }
+
+    fn apply_profile_by_name(&mut self, name: &str) {
+        self.active_profile = name.to_string();
+        let settings = self.resolved_settings(name);
+
+        let mut new_buttons: HashMap<u16, String> = HashMap::new();
+        for (btn, combo) in &settings.buttons {
+            if let Some(cid) = cid_from_name(btn) {
+                new_buttons.insert(cid, combo.clone());
+            }
+        }
+
+        if let Some(dev) = self.device.as_mut() {
+            if let Some(dpi) = settings.dpi {
+                if dev.features.contains_key(&hidpp::FEAT_ADJUSTABLE_DPI) {
+                    let _ = dev.set_dpi(dpi);
+                }
+            }
+            if let Some(mode) = settings.smartshift.as_deref() {
+                let ratchet = !mode.eq_ignore_ascii_case("freespin");
+                let _ = dev.set_smartshift(
+                    ratchet,
+                    settings.smartshift_threshold,
+                    settings.smartshift_torque,
+                );
+            }
+            if let Some(haptic) = settings.haptic {
+                if dev.features.contains_key(&hidpp::FEAT_HAPTIC) {
+                    let _ = dev.set_haptic(haptic);
+                }
+            }
+
+            if dev.features.contains_key(&hidpp::FEAT_REPROG_V4) {
+                let wanted_cids: HashSet<u16> = new_buttons.keys().copied().collect();
+                for &old_cid in self.diverted_cids.difference(&wanted_cids) {
+                    let _ = dev.set_cid_divert(old_cid, false);
+                }
+                for &new_cid in wanted_cids.difference(&self.diverted_cids) {
+                    let _ = dev.set_cid_divert(new_cid, true);
+                }
+                self.diverted_cids = wanted_cids;
+            }
+        }
+
+        self.active_buttons = new_buttons;
+        self.refresh_snapshot();
+    }
+
+    fn on_window_changed(&mut self, class: &str, title: &str) {
+        self.active_window_class = class.to_string();
+        if self.manual_profile.is_some() {
+            return;
+        }
+        let matched = self
+            .config
+            .profile
+            .iter()
+            .find(|p| p.matches(class, title))
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "default".to_string());
+
+        if matched != self.active_profile {
+            eprintln!("Window '{class}' -> switching profile to '{matched}'");
+            self.apply_profile_by_name(&matched);
+        }
+    }
+
+    fn status(&self) -> DaemonStatus {
+        DaemonStatus {
+            connected: self.device.is_some(),
+            active_profile: self.active_profile.clone(),
+            active_window_class: self.active_window_class.clone(),
+            profiles: self.profile_names(),
+            device: self.snapshot.clone(),
+        }
+    }
+
+    fn handle_request(&mut self, req: IpcRequest) -> IpcResponse {
+        self.ensure_device();
+        let res: Result<(), String> = match req {
+            IpcRequest::Status => {
+                if self.last_battery_poll.elapsed() > Duration::from_secs(30) {
+                    self.refresh_snapshot();
+                }
+                Ok(())
+            }
+            IpcRequest::SetDpi { dpi } => match self.device.as_mut() {
+                Some(dev) => dev.set_dpi(dpi).map_err(|e| e.to_string()),
+                None => Err("No Logitech device connected".into()),
+            },
+            IpcRequest::StepDpi { delta } => match self.device.as_mut() {
+                Some(dev) => {
+                    let cur = dev.read_dpi().unwrap_or(1000) as i32;
+                    let next = (cur + delta as i32).clamp(200, 8000) as u16;
+                    dev.set_dpi(next).map_err(|e| e.to_string())
+                }
+                None => Err("No Logitech device connected".into()),
+            },
+            IpcRequest::SetSmartShift { ratchet } => match self.device.as_mut() {
+                Some(dev) => dev.set_smartshift(ratchet, None, None).map_err(|e| e.to_string()),
+                None => Err("No Logitech device connected".into()),
+            },
+            IpcRequest::ToggleSmartShift => match self.device.as_mut() {
+                Some(dev) => {
+                    let cur = dev.read_smartshift().map(|(r, _, _)| r).unwrap_or(true);
+                    dev.set_smartshift(!cur, None, None).map_err(|e| e.to_string())
+                }
+                None => Err("No Logitech device connected".into()),
+            },
+            IpcRequest::SetHaptic { level } => match self.device.as_mut() {
+                Some(dev) => dev.set_haptic(level).map_err(|e| e.to_string()),
+                None => Err("No Logitech device connected".into()),
+            },
+            IpcRequest::StepHaptic { delta } => match self.device.as_mut() {
+                Some(dev) => {
+                    let cur = dev.read_haptic().unwrap_or(50) as i32;
+                    let next = (cur + delta as i32).clamp(0, 100) as u8;
+                    dev.set_haptic(next).map_err(|e| e.to_string())
+                }
+                None => Err("No Logitech device connected".into()),
+            },
+            IpcRequest::SetProfile { ref name } => {
+                if name.eq_ignore_ascii_case("auto") {
+                    self.manual_profile = None;
+                    let cls = self.active_window_class.clone();
+                    self.on_window_changed(&cls, "");
+                } else {
+                    self.manual_profile = Some(name.clone());
+                    self.apply_profile_by_name(name);
+                }
+                Ok(())
+            }
+            IpcRequest::Reload => {
+                self.config = config::load_or_create_config();
+                let prof = self.active_profile.clone();
+                self.apply_profile_by_name(&prof);
+                Ok(())
+            }
+        };
+
+        if !matches!(req, IpcRequest::Status) && res.is_ok() {
+            self.refresh_snapshot();
+        }
+
+        match res {
+            Ok(()) => IpcResponse {
+                ok: true,
+                error: None,
+                status: Some(self.status()),
+            },
+            Err(e) => IpcResponse {
+                ok: false,
+                error: Some(e),
+                status: Some(self.status()),
+            },
+        }
+    }
+
+    fn poll_diverted_buttons(&mut self) {
+        if self.diverted_cids.is_empty() {
+            return;
+        }
+        let Some(dev) = self.device.as_mut() else {
+            return;
+        };
+        if let Some(pressed_vec) = dev.poll_diverted_cids(50) {
+            let pressed: HashSet<u16> = pressed_vec.into_iter().collect();
+            for &cid in pressed.difference(&self.prev_pressed_cids) {
+                if let Some(combo) = self.active_buttons.get(&cid).cloned() {
+                    if let Some(vkbd) = self.vkbd.as_mut() {
+                        let _ = vkbd.send_combo(&combo);
+                    }
+                }
+            }
+            self.prev_pressed_cids = pressed;
+        }
+    }
+}
+
+fn run_daemon() {
+    let cfg = config::load_or_create_config();
+    let state = Arc::new(Mutex::new(DaemonState::new(cfg)));
+
+    {
+        let mut s = state.lock().unwrap();
+        s.ensure_device();
+    }
+
+    // Hyprland activewindow listener thread
+    let (win_tx, win_rx) = mpsc::channel();
+    hyprland::spawn_window_listener(win_tx);
+    {
+        let state = Arc::clone(&state);
+        thread::spawn(move || {
+            for ev in win_rx {
+                let mut s = state.lock().unwrap();
+                s.on_window_changed(&ev.class, &ev.title);
+            }
+        });
+    }
+
+    // IPC Unix socket server thread
+    let sock_path = socket_path();
+    let _ = fs::remove_file(&sock_path);
+    let listener = UnixListener::bind(&sock_path)
+        .unwrap_or_else(|e| panic!("Failed to bind {}: {e}", sock_path.display()));
+    {
+        let state = Arc::clone(&state);
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_ok() && !line.trim().is_empty() {
+                    let resp = match serde_json::from_str::<IpcRequest>(line.trim()) {
+                        Ok(req) => state.lock().unwrap().handle_request(req),
+                        Err(e) => IpcResponse {
+                            ok: false,
+                            error: Some(format!("Invalid JSON request: {e}")),
+                            status: None,
+                        },
+                    };
+                    if let Ok(json) = serde_json::to_string(&resp) {
+                        let mut writer = &stream;
+                        let _ = writeln!(writer, "{json}");
+                    }
+                }
+            }
+        });
+    }
+
+    eprintln!("omarchy-logi daemon listening on {}", sock_path.display());
+
+    // Main loop: device hotplug/reconnection, periodic battery refresh, diverted button polling.
+    loop {
+        {
+            let mut s = state.lock().unwrap();
+            s.ensure_device();
+            if s.device.is_some() && s.last_battery_poll.elapsed() > Duration::from_secs(120) {
+                s.refresh_snapshot();
+            }
+            s.poll_diverted_buttons();
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn print_usage() {
+    eprintln!(
+        "Usage: omarchy-logi <command> [args]\n\
+         \n\
+         Commands:\n\
+           daemon                      Run the HID++ 2.0 + Hyprland IPC background daemon\n\
+           status                      Print current device & profile state as JSON\n\
+           set-dpi <200..8000>         Set mouse DPI\n\
+           step-dpi <+N|-N>            Adjust DPI by delta (e.g. 200 or -200)\n\
+           set-smartshift <ratchet|freespin>\n\
+           toggle-smartshift           Toggle SmartShift ratchet / free-spin\n\
+           set-haptic <0..100>         Set haptic feedback level (0 = off)\n\
+           step-haptic <+N|-N>         Adjust haptic level by delta\n\
+           set-profile <name|auto>     Switch profile manually or return to auto\n\
+           reload                      Reload ~/.config/omarchy-logi/config.toml"
+    );
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() {
+        print_usage();
+        std::process::exit(1);
+    }
+
+    let req = match args[0].as_str() {
+        "daemon" => {
+            run_daemon();
+            return;
+        }
+        "status" => IpcRequest::Status,
+        "set-dpi" => {
+            let dpi = args
+                .get(1)
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or_else(|| {
+                    eprintln!("Error: expected numeric DPI");
+                    std::process::exit(1);
+                });
+            IpcRequest::SetDpi { dpi }
+        }
+        "step-dpi" => {
+            let delta = args
+                .get(1)
+                .and_then(|s| s.parse::<i16>().ok())
+                .unwrap_or_else(|| {
+                    eprintln!("Error: expected numeric delta");
+                    std::process::exit(1);
+                });
+            IpcRequest::StepDpi { delta }
+        }
+        "set-smartshift" => {
+            let mode = args.get(1).map(|s| s.as_str()).unwrap_or("");
+            let ratchet = match mode {
+                "ratchet" => true,
+                "freespin" => false,
+                _ => {
+                    eprintln!("Error: expected 'ratchet' or 'freespin'");
+                    std::process::exit(1);
+                }
+            };
+            IpcRequest::SetSmartShift { ratchet }
+        }
+        "toggle-smartshift" => IpcRequest::ToggleSmartShift,
+        "set-haptic" => {
+            let level = args
+                .get(1)
+                .and_then(|s| s.parse::<u8>().ok())
+                .unwrap_or_else(|| {
+                    eprintln!("Error: expected 0..100");
+                    std::process::exit(1);
+                });
+            IpcRequest::SetHaptic { level }
+        }
+        "step-haptic" => {
+            let delta = args
+                .get(1)
+                .and_then(|s| s.parse::<i16>().ok())
+                .unwrap_or_else(|| {
+                    eprintln!("Error: expected numeric delta");
+                    std::process::exit(1);
+                });
+            IpcRequest::StepHaptic { delta }
+        }
+        "set-profile" => {
+            let name = args.get(1).cloned().unwrap_or_else(|| {
+                eprintln!("Error: expected profile name or 'auto'");
+                std::process::exit(1);
+            });
+            IpcRequest::SetProfile { name }
+        }
+        "reload" => IpcRequest::Reload,
+        "-h" | "--help" | "help" => {
+            print_usage();
+            return;
+        }
+        other => {
+            eprintln!("Unknown command: {other}");
+            print_usage();
+            std::process::exit(1);
+        }
+    };
+
+    match send_request(&req) {
+        Ok(resp) => {
+            println!("{}", serde_json::to_string(&resp).unwrap());
+            if !resp.ok {
+                std::process::exit(1);
+            }
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+}

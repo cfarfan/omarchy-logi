@@ -1,0 +1,13 @@
+# Grant seated user access to Logitech HID++ devices and /dev/uinput for omarchy-logi
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+
+ACTION=="remove", GOTO="omarchy_logi_end"
+SUBSYSTEM!="hidraw", GOTO="omarchy_logi_end"
+
+# USB / Logi Bolt / Unifying Logitech receivers and devices
+ATTRS{idVendor}=="046d", TAG+="uaccess"
+
+# Bluetooth Logitech devices
+KERNELS=="0005:046D:*", TAG+="uaccess"
+
+LABEL="omarchy_logi_end"

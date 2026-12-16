@@ -1,0 +1,17 @@
+[package]
+name = "omarchy-logi"
+version = "0.1.0"
+edition = "2024"
+description = "Native Logitech HID++ 2.0 daemon and Hyprland per-app profile switcher for Omarchy"
+
+[dependencies]
+libc = "0.2"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
