@@ -437,7 +437,7 @@ pub fn cid_from_name(name: &str) -> Option<u16> {
         "forward" => Some(0x0056),
         "gesture" | "thumb" => Some(0x00C3),
         "smartshift" | "mode" => Some(0x00C4),
-        "haptic" | "actions" => Some(0x0109),
+        "haptic" | "actions" => Some(0x01A0),
         other => {
             if let Some(hex) = other.strip_prefix("0x") {
                 u16::from_str_radix(hex, 16).ok()

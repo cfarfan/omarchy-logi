@@ -419,6 +419,7 @@ impl DaemonState {
                     let pressed: HashSet<u16> = pressed_vec.into_iter().collect();
                     for &cid in pressed.difference(&self.prev_pressed_cids) {
                         if let Some(action) = self.active_buttons.get(&cid).cloned() {
+                            eprintln!("Diverted button 0x{:04X} -> {}", cid, action);
                             if let Some(cmd) = action.strip_prefix("exec:") {
                                 let cmd = cmd.trim().to_string();
                                 if !cmd.is_empty() {
