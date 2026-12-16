@@ -19,7 +19,7 @@
 
 Logitech does not ship **Logi Options+** for Linux, and existing tools like **Solaar** cannot detect focused windows on Wayland/Hyprland (making per-app profiles unavailable outside GNOME) while pulling in a Python/GTK runtime.
 
-`omarchy-logi` solves this with a single **~1.9 MB compiled Rust binary** and a native **Quickshell/QML Omarchy bar widget**:
+`omarchy-logi` solves this with a single **~505 KB zero-dependency Rust binary** and a native **Quickshell/QML Omarchy bar widget**:
 
 - **⚡ Zero polling & tiny footprint** — event-driven HID++ 2.0 over `/dev/hidraw*` + Hyprland IPC `.socket2.sock` with real-time JSON push streaming (`omarchy-logi watch`).
 - **🪟 Automatic per-app profiles on Hyprland** — switch DPI, SmartShift, scroll direction, haptic strength, and button mappings automatically whenever window focus changes (e.g., *AoE2:DE* vs. *Chrome* vs. *Terminal*).

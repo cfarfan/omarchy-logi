@@ -1,3 +1,4 @@
+use std::ffi::{c_char, c_int, c_long, c_ulong};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::mem;
@@ -5,15 +6,19 @@ use std::os::fd::AsRawFd;
 use std::thread;
 use std::time::Duration;
 
+unsafe extern "C" {
+    fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+}
+
 const EV_SYN: u16 = 0x00;
 const EV_KEY: u16 = 0x01;
 const SYN_REPORT: u16 = 0x00;
 
-const UI_SET_EVBIT: libc::c_ulong = 0x40045564;
-const UI_SET_KEYBIT: libc::c_ulong = 0x40045565;
-const UI_DEV_SETUP: libc::c_ulong = 0x405c5503;
-const UI_DEV_CREATE: libc::c_ulong = 0x5501;
-const UI_DEV_DESTROY: libc::c_ulong = 0x5502;
+const UI_SET_EVBIT: c_ulong = 0x40045564;
+const UI_SET_KEYBIT: c_ulong = 0x40045565;
+const UI_DEV_SETUP: c_ulong = 0x405c5503;
+const UI_DEV_CREATE: c_ulong = 0x5501;
+const UI_DEV_DESTROY: c_ulong = 0x5502;
 
 #[repr(C)]
 struct InputId {
@@ -26,14 +31,14 @@ struct InputId {
 #[repr(C)]
 struct UinputSetup {
     id: InputId,
-    name: [libc::c_char; 80],
+    name: [c_char; 80],
     ff_effects_max: u32,
 }
 
 #[repr(C)]
 struct InputEvent {
-    tv_sec: libc::time_t,
-    tv_usec: libc::suseconds_t,
+    tv_sec: c_long,
+    tv_usec: c_long,
     type_: u16,
     code: u16,
     value: i32,
@@ -49,34 +54,33 @@ impl VirtualKeyboard {
         let fd = file.as_raw_fd();
 
         unsafe {
-            if libc::ioctl(fd, UI_SET_EVBIT, EV_KEY as libc::c_int) < 0 {
+            if ioctl(fd, UI_SET_EVBIT, EV_KEY as c_int) < 0 {
                 return Err(io::Error::last_os_error());
             }
             for code in 1..256 {
-                libc::ioctl(fd, UI_SET_KEYBIT, code as libc::c_int);
+                ioctl(fd, UI_SET_KEYBIT, code as c_int);
             }
 
             let mut setup: UinputSetup = mem::zeroed();
             setup.id = InputId {
-                bustype: 0x03, // BUS_USB
+                bustype: 0x03,
                 vendor: 0x046D,
                 product: 0xFFFF,
                 version: 1,
             };
             let label = b"omarchy-logi virtual keyboard";
             for (i, &b) in label.iter().enumerate() {
-                setup.name[i] = b as libc::c_char;
+                setup.name[i] = b as c_char;
             }
 
-            if libc::ioctl(fd, UI_DEV_SETUP, &setup) < 0 {
+            if ioctl(fd, UI_DEV_SETUP, &setup) < 0 {
                 return Err(io::Error::last_os_error());
             }
-            if libc::ioctl(fd, UI_DEV_CREATE) < 0 {
+            if ioctl(fd, UI_DEV_CREATE) < 0 {
                 return Err(io::Error::last_os_error());
             }
         }
 
-        // Brief settle time for Hyprland/libinput to attach the virtual device.
         thread::sleep(Duration::from_millis(120));
         Ok(Self { file })
     }
@@ -122,7 +126,7 @@ impl VirtualKeyboard {
 impl Drop for VirtualKeyboard {
     fn drop(&mut self) {
         unsafe {
-            libc::ioctl(self.file.as_raw_fd(), UI_DEV_DESTROY);
+            ioctl(self.file.as_raw_fd(), UI_DEV_DESTROY);
         }
     }
 }

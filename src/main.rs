@@ -3,6 +3,7 @@ mod config;
 mod hidpp;
 mod hyprland;
 mod ipc;
+mod json;
 mod uinput;
 
 use std::collections::{HashMap, HashSet};
@@ -19,7 +20,7 @@ use cids::cid_from_slug;
 use config::{AppConfig, AppProfile, ProfileSettings};
 use hidpp::{DeviceState, HidppDevice, HidppEvent, discover_logitech_hidraw};
 use ipc::{
-    DaemonStatus, IpcRequest, IpcResponse, run_watch_client, send_request, socket_path,
+    DaemonStatus, IpcRequest, IpcResponse, run_watch_client, send_request_raw, socket_path,
 };
 use uinput::VirtualKeyboard;
 
@@ -76,9 +77,7 @@ impl DaemonState {
             error: None,
             status: Some(self.status()),
         };
-        let Ok(line) = serde_json::to_string(&resp) else {
-            return;
-        };
+        let line = resp.to_json();
         let payload = format!("{line}\n");
         self.watchers
             .retain_mut(|stream| stream.write_all(payload.as_bytes()).is_ok());
@@ -91,10 +90,9 @@ impl DaemonState {
             error: None,
             status: Some(self.status()),
         };
-        if let Ok(line) = serde_json::to_string(&resp) {
-            if writeln!(stream, "{line}").is_ok() {
-                self.watchers.push(stream);
-            }
+        let line = resp.to_json();
+        if writeln!(stream, "{line}").is_ok() {
+            self.watchers.push(stream);
         }
     }
 
@@ -420,16 +418,14 @@ impl DaemonState {
         else {
             return Vec::new();
         };
-        let Ok(vals) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) else {
+        let Ok(text) = String::from_utf8(out.stdout) else {
             return Vec::new();
         };
         let mut set: HashSet<String> = HashSet::new();
-        for v in vals {
-            if let Some(c) = v.get("class").and_then(|x| x.as_str()) {
-                let c = c.trim();
-                if !c.is_empty() {
-                    set.insert(c.to_string());
-                }
+        for c in json::extract_all_strings(&text, "class") {
+            let c = c.trim();
+            if !c.is_empty() {
+                set.insert(c.to_string());
             }
         }
         let mut list: Vec<String> = set.into_iter().collect();
@@ -659,16 +655,14 @@ fn run_daemon() {
                 if !read_ok {
                     continue;
                 }
-                match serde_json::from_str::<IpcRequest>(line.trim()) {
+                match IpcRequest::from_json(line.trim()) {
                     Ok(IpcRequest::Watch) => {
                         state.lock().unwrap().add_watcher(stream);
                     }
                     Ok(req) => {
                         let resp = state.lock().unwrap().handle_request(req);
-                        if let Ok(json) = serde_json::to_string(&resp) {
-                            let mut writer = &stream;
-                            let _ = writeln!(writer, "{json}");
-                        }
+                        let mut writer = &stream;
+                        let _ = writeln!(writer, "{}", resp.to_json());
                     }
                     Err(e) => {
                         let resp = IpcResponse {
@@ -676,10 +670,8 @@ fn run_daemon() {
                             error: Some(format!("Invalid JSON request: {e}")),
                             status: None,
                         };
-                        if let Ok(json) = serde_json::to_string(&resp) {
-                            let mut writer = &stream;
-                            let _ = writeln!(writer, "{json}");
-                        }
+                        let mut writer = &stream;
+                        let _ = writeln!(writer, "{}", resp.to_json());
                     }
                 }
             }
@@ -869,10 +861,10 @@ fn main() {
         }
     };
 
-    match send_request(&req) {
-        Ok(resp) => {
-            println!("{}", serde_json::to_string(&resp).unwrap());
-            if !resp.ok {
+    match send_request_raw(&req) {
+        Ok((ok, raw)) => {
+            println!("{raw}");
+            if !ok {
                 std::process::exit(1);
             }
         }

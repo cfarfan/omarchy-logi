@@ -1,13 +1,25 @@
 use std::collections::HashMap;
+use std::ffi::{c_int, c_short, c_ulong};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-
 use crate::cids::{cid_name, cid_slug};
+
+const POLLIN: c_short = 0x0001;
+
+#[repr(C)]
+struct PollFd {
+    fd: c_int,
+    events: c_short,
+    revents: c_short,
+}
+
+unsafe extern "C" {
+    fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
+}
 
 pub const REPORT_LONG: u8 = 0x11;
 pub const REPORT_SHORT: u8 = 0x10;
@@ -30,21 +42,21 @@ pub const FEAT_ADJUSTABLE_DPI: u16 = 0x2201;
 // 0x1B04 control flags (from Solaar hidpp20.py KeyFlag)
 const KEY_FLAG_DIVERTABLE: u8 = 0x20;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ControlInfo {
     pub cid: u16,
     pub slug: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct HostEntry {
     pub index: u8,
     pub name: String,
     pub active: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct DeviceState {
     pub path: String,
     pub name: String,
@@ -239,12 +251,12 @@ impl HidppDevice {
                 .as_millis()
                 .max(1) as i32;
 
-            let mut pfd = libc::pollfd {
+            let mut pfd = PollFd {
                 fd: self.file.as_raw_fd(),
-                events: libc::POLLIN,
+                events: POLLIN,
                 revents: 0,
             };
-            let rc = unsafe { libc::poll(&mut pfd, 1, remaining) };
+            let rc = unsafe { poll(&mut pfd, 1, remaining) };
             if rc <= 0 {
                 break;
             }
@@ -290,13 +302,13 @@ impl HidppDevice {
     }
 
     pub fn poll_event(&mut self, timeout_ms: i32) -> Option<HidppEvent> {
-        let mut pfd = libc::pollfd {
+        let mut pfd = PollFd {
             fd: self.file.as_raw_fd(),
-            events: libc::POLLIN,
+            events: POLLIN,
             revents: 0,
         };
-        let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
-        if rc <= 0 || (pfd.revents & libc::POLLIN) == 0 {
+        let rc = unsafe { poll(&mut pfd, 1, timeout_ms) };
+        if rc <= 0 || (pfd.revents & POLLIN) == 0 {
             return None;
         }
         let mut buf = [0u8; 64];
