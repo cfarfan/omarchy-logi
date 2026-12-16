@@ -21,12 +21,16 @@ BarWidget {
   property bool smartshiftRatchet: true
   property bool hasSmartshift: false
   property bool hasDpi: false
+  property bool hasScrollInvert: false
+  property bool scrollInvert: false
   property bool hasHaptic: false
   property bool hasReprog: false
   property int hapticLevel: 0
   property string activeProfile: "default"
   property var profiles: ["default"]
   property var buttonMap: ({})
+  property var deviceControls: []
+  property var hosts: []
 
   readonly property var buttonSlots: [
     { id: "back", labelKey: "btn.back" },
@@ -94,9 +98,13 @@ BarWidget {
         root.hasDpi = !!dev.has_dpi
         root.hasSmartshift = !!dev.has_smartshift
         root.smartshiftRatchet = dev.smartshift_ratchet !== false
+        root.hasScrollInvert = !!dev.has_scroll_invert
+        root.scrollInvert = !!dev.scroll_invert
         root.hasHaptic = !!dev.has_haptic
         root.hasReprog = !!dev.has_reprog
         root.hapticLevel = (dev.haptic_level !== null && dev.haptic_level !== undefined) ? Number(dev.haptic_level) : 0
+        root.deviceControls = Array.isArray(dev.controls) ? dev.controls : []
+        root.hosts = Array.isArray(dev.hosts) ? dev.hosts : []
       } else {
         root.deviceName = ""
         root.batteryPct = -1
@@ -104,9 +112,13 @@ BarWidget {
         root.dpi = 0
         root.hasDpi = false
         root.hasSmartshift = false
+        root.hasScrollInvert = false
+        root.scrollInvert = false
         root.hasHaptic = false
         root.hasReprog = false
         root.hapticLevel = 0
+        root.deviceControls = []
+        root.hosts = []
       }
     } catch (e) {
       // Ignore transient parse errors
@@ -522,6 +534,50 @@ BarWidget {
           }
         }
 
+        // Natural / Inverted Scroll row
+        Row {
+          visible: root.hasScrollInvert
+          width: parent.width
+          spacing: column.colGap
+
+          Text {
+            width: column.labelWidth
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: strings.t("label.scrollInvert")
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+
+          Rectangle {
+            width: column.controlWidth
+            height: column.controlHeight
+            radius: Style.cornerRadius
+            color: scArea.containsMouse ? column.hoverFill : "transparent"
+            border.width: 1
+            border.color: scArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: root.scrollInvert ? strings.t("value.on") : strings.t("value.off")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
+
+            MouseArea {
+              id: scArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.runAction(["toggle-scroll-invert"])
+            }
+          }
+        }
+
         // Haptic row
         Row {
           visible: root.hasHaptic
@@ -621,17 +677,21 @@ BarWidget {
         spacing: Style.space(8)
 
         Repeater {
-          model: root.buttonSlots
+          model: root.deviceControls.length > 0 ? root.deviceControls : root.buttonSlots
 
           Row {
             width: column.width
             spacing: column.colGap
 
+            readonly property string slotId: modelData.slug ? String(modelData.slug) : String(modelData.id)
+            readonly property string slotLabel: modelData.name ? String(modelData.name) : strings.t(modelData.labelKey)
+
             Text {
               width: column.labelWidth
               anchors.verticalCenter: parent.verticalCenter
+              elide: Text.ElideRight
               textFormat: Text.PlainText
-              text: strings.t(modelData.labelKey)
+              text: parent.slotLabel
               color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
@@ -651,11 +711,11 @@ BarWidget {
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
-                text: root.buttonLabel(modelData.id)
+                text: root.buttonLabel(parent.parent.slotId)
                 color: Commons.Color.popups.text
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
-                font.bold: !!(root.buttonMap && root.buttonMap[modelData.id])
+                font.bold: !!(root.buttonMap && root.buttonMap[parent.parent.slotId])
               }
 
               MouseArea {
@@ -665,13 +725,14 @@ BarWidget {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
                 onClicked: function(mouse) {
+                  var sid = parent.parent.slotId
                   if (mouse.button === Qt.RightButton) {
-                    root.cycleButton(modelData.id, true)
+                    root.cycleButton(sid, true)
                     return
                   }
                   root.close()
                   if (root.bar) {
-                    root.bar.run("omarchy-logi-gui --profile " + JSON.stringify(root.activeProfile) + " --button " + JSON.stringify(modelData.id))
+                    root.bar.run("omarchy-logi-gui --profile " + JSON.stringify(root.activeProfile) + " --button " + JSON.stringify(sid))
                   }
                 }
               }
