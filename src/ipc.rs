@@ -28,6 +28,15 @@ pub enum IpcRequest {
     StepHaptic { delta: i16 },
     SwitchHost { index: u8 },
     SetProfile { name: String },
+    CreateProfile {
+        name: String,
+        class_regex: String,
+    },
+    RenameProfile {
+        old_name: String,
+        new_name: String,
+    },
+    DeleteProfile { name: String },
     SetButton {
         profile: String,
         button: String,
@@ -42,6 +51,7 @@ pub struct DaemonStatus {
     pub active_profile: String,
     pub active_window_class: String,
     pub profiles: Vec<String>,
+    pub open_windows: Vec<String>,
     pub buttons: HashMap<String, String>,
     pub device: Option<DeviceState>,
 }

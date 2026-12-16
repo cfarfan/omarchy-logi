@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cids::cid_from_slug;
-use config::{AppConfig, ProfileSettings};
+use config::{AppConfig, AppProfile, ProfileSettings};
 use hidpp::{DeviceState, HidppDevice, HidppEvent, discover_logitech_hidraw};
 use ipc::{
     DaemonStatus, IpcRequest, IpcResponse, run_watch_client, send_request, socket_path,
@@ -316,12 +316,134 @@ impl DaemonState {
         Ok(())
     }
 
+    fn create_profile(&mut self, name: &str, class_regex: &str) -> Result<(), String> {
+        let name = name.trim();
+        let class_regex = class_regex.trim();
+        if name.is_empty() || name.eq_ignore_ascii_case("default") {
+            return Err("Invalid profile name".into());
+        }
+        if self
+            .config
+            .profile
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(name))
+        {
+            return Err(format!("Profile '{name}' already exists"));
+        }
+        self.config.profile.push(AppProfile {
+            name: name.to_string(),
+            class: if class_regex.is_empty() {
+                None
+            } else {
+                Some(class_regex.to_string())
+            },
+            title: None,
+            settings: ProfileSettings::default(),
+        });
+        config::save_config(&self.config)?;
+        self.manual_profile = Some(name.to_string());
+        self.apply_profile_by_name(name);
+        Ok(())
+    }
+
+    fn rename_profile(&mut self, old_name: &str, new_name: &str) -> Result<(), String> {
+        let new_name = new_name.trim();
+        if old_name.eq_ignore_ascii_case("default") {
+            return Err("Cannot rename the default profile".into());
+        }
+        if new_name.is_empty() || new_name.eq_ignore_ascii_case("default") {
+            return Err("Invalid new profile name".into());
+        }
+        if self
+            .config
+            .profile
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(new_name))
+        {
+            return Err(format!("Profile '{new_name}' already exists"));
+        }
+        let Some(prof) = self
+            .config
+            .profile
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(old_name))
+        else {
+            return Err(format!("Profile '{old_name}' not found"));
+        };
+        prof.name = new_name.to_string();
+        config::save_config(&self.config)?;
+        if self.active_profile.eq_ignore_ascii_case(old_name) {
+            self.active_profile = new_name.to_string();
+        }
+        if self
+            .manual_profile
+            .as_deref()
+            .is_some_and(|m| m.eq_ignore_ascii_case(old_name))
+        {
+            self.manual_profile = Some(new_name.to_string());
+        }
+        self.broadcast();
+        Ok(())
+    }
+
+    fn delete_profile(&mut self, name: &str) -> Result<(), String> {
+        if name.eq_ignore_ascii_case("default") {
+            return Err("Cannot delete the default profile".into());
+        }
+        let before = self.config.profile.len();
+        self.config
+            .profile
+            .retain(|p| !p.name.eq_ignore_ascii_case(name));
+        if self.config.profile.len() == before {
+            return Err(format!("Profile '{name}' not found"));
+        }
+        config::save_config(&self.config)?;
+        if self
+            .manual_profile
+            .as_deref()
+            .is_some_and(|m| m.eq_ignore_ascii_case(name))
+        {
+            self.manual_profile = None;
+        }
+        if self.active_profile.eq_ignore_ascii_case(name) {
+            self.apply_profile_by_name("default");
+        } else {
+            self.broadcast();
+        }
+        Ok(())
+    }
+
+    fn list_open_windows() -> Vec<String> {
+        let Ok(out) = std::process::Command::new("hyprctl")
+            .args(["clients", "-j"])
+            .output()
+        else {
+            return Vec::new();
+        };
+        let Ok(vals) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) else {
+            return Vec::new();
+        };
+        let mut set: HashSet<String> = HashSet::new();
+        for v in vals {
+            if let Some(c) = v.get("class").and_then(|x| x.as_str()) {
+                let c = c.trim();
+                if !c.is_empty() {
+                    set.insert(c.to_string());
+                }
+            }
+        }
+        let mut list: Vec<String> = set.into_iter().collect();
+        list.sort();
+        list
+    }
+
     fn status(&self) -> DaemonStatus {
         DaemonStatus {
             connected: self.device.is_some(),
             active_profile: self.active_profile.clone(),
             active_window_class: self.active_window_class.clone(),
             profiles: self.profile_names(),
+            open_windows: Self::list_open_windows(),
             buttons: self.active_button_names.clone(),
             device: self.snapshot.clone(),
         }
@@ -415,6 +537,15 @@ impl DaemonState {
                 }
                 Ok(())
             }
+            IpcRequest::CreateProfile {
+                ref name,
+                ref class_regex,
+            } => self.create_profile(name, class_regex),
+            IpcRequest::RenameProfile {
+                ref old_name,
+                ref new_name,
+            } => self.rename_profile(old_name, new_name),
+            IpcRequest::DeleteProfile { ref name } => self.delete_profile(name),
             IpcRequest::SetButton {
                 ref profile,
                 ref button,
@@ -589,6 +720,9 @@ fn print_usage() {
            set-haptic <0..100>                 Set haptic feedback level (0 = off)\n\
            step-haptic <+N|-N>                 Adjust haptic level by delta\n\
            set-profile <name|auto>             Switch profile manually or return to auto\n\
+           create-profile <name> [class_regex] Create a new per-app profile\n\
+           rename-profile <old> <new>          Rename an existing profile\n\
+           delete-profile <name>               Delete an existing profile\n\
            set-button <profile> <btn> <combo>  Map button (back|forward|gesture|haptic|middle) or 'native'\n\
            reload                              Reload ~/.config/omarchy-logi/config.toml"
     );
@@ -686,6 +820,31 @@ fn main() {
                 std::process::exit(1);
             });
             IpcRequest::SetProfile { name }
+        }
+        "create-profile" => {
+            let name = args.get(1).cloned().unwrap_or_else(|| {
+                eprintln!("Error: expected create-profile <name> [class_regex]");
+                std::process::exit(1);
+            });
+            let class_regex = args.get(2).cloned().unwrap_or_else(|| format!("(?i){name}"));
+            IpcRequest::CreateProfile { name, class_regex }
+        }
+        "rename-profile" => {
+            if args.len() < 3 {
+                eprintln!("Error: expected rename-profile <old_name> <new_name>");
+                std::process::exit(1);
+            }
+            IpcRequest::RenameProfile {
+                old_name: args[1].clone(),
+                new_name: args[2].clone(),
+            }
+        }
+        "delete-profile" => {
+            let name = args.get(1).cloned().unwrap_or_else(|| {
+                eprintln!("Error: expected delete-profile <name>");
+                std::process::exit(1);
+            });
+            IpcRequest::DeleteProfile { name }
         }
         "set-button" => {
             if args.len() < 4 {

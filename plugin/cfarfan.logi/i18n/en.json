@@ -30,5 +30,8 @@
   "editor.modifiers": "Modifiers",
   "editor.key": "Key",
   "editor.save": "Save",
-  "editor.noneSelected": "Pick a key below"
+  "editor.noneSelected": "Pick a key below",
+  "profiles.title": "Profiles",
+  "profiles.new": "+ New",
+  "profiles.openApps": "Quick Add from Open App"
 }
