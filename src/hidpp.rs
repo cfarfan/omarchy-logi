@@ -5,7 +5,9 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+use crate::cids::{cid_name, cid_slug};
 
 pub const REPORT_LONG: u8 = 0x11;
 pub const REPORT_SHORT: u8 = 0x10;
@@ -13,15 +15,36 @@ pub const LONG_LEN: usize = 20;
 pub const SW_ID: u8 = 0x0A;
 
 pub const FEAT_DEVICE_NAME: u16 = 0x0005;
+pub const FEAT_BATTERY_STATUS: u16 = 0x1000;
 pub const FEAT_UNIFIED_BATTERY: u16 = 0x1004;
+pub const FEAT_CHANGE_HOST: u16 = 0x1814;
+pub const FEAT_HOSTS_INFO: u16 = 0x1815;
 pub const FEAT_HAPTIC: u16 = 0x19B0;
 pub const FEAT_REPROG_V4: u16 = 0x1B04;
-pub const FEAT_SMARTSHIFT_ENHANCED: u16 = 0x2111;
 pub const FEAT_SMARTSHIFT: u16 = 0x2110;
+pub const FEAT_SMARTSHIFT_ENHANCED: u16 = 0x2111;
 pub const FEAT_HIRES_WHEEL: u16 = 0x2121;
+pub const FEAT_THUMB_WHEEL: u16 = 0x2150;
 pub const FEAT_ADJUSTABLE_DPI: u16 = 0x2201;
 
-#[derive(Debug, Clone, Serialize)]
+// 0x1B04 control flags (from Solaar hidpp20.py KeyFlag)
+const KEY_FLAG_DIVERTABLE: u8 = 0x20;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ControlInfo {
+    pub cid: u16,
+    pub slug: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostEntry {
+    pub index: u8,
+    pub name: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceState {
     pub path: String,
     pub name: String,
@@ -33,10 +56,16 @@ pub struct DeviceState {
     pub smartshift_ratchet: Option<bool>,
     pub smartshift_threshold: Option<u8>,
     pub smartshift_torque: Option<u8>,
+    pub scroll_invert: Option<bool>,
+    pub thumb_invert: Option<bool>,
     pub haptic_level: Option<u8>,
+    pub hosts: Vec<HostEntry>,
+    pub controls: Vec<ControlInfo>,
     pub has_haptic: bool,
     pub has_smartshift: bool,
     pub has_dpi: bool,
+    pub has_scroll_invert: bool,
+    pub has_thumb_invert: bool,
     pub has_reprog: bool,
 }
 
@@ -101,6 +130,8 @@ pub struct HidppDevice {
     pub dev_idx: u8,
     pub name: String,
     pub features: HashMap<u16, u8>,
+    pub controls: Vec<ControlInfo>,
+    pub hosts: Vec<HostEntry>,
 }
 
 #[derive(Debug)]
@@ -112,26 +143,44 @@ pub enum HidppEvent {
 impl HidppDevice {
     pub fn open(info: DiscoveredHidraw) -> io::Result<Self> {
         let file = OpenOptions::new().read(true).write(true).open(&info.path)?;
-        // Direct Bluetooth BLE uses 0xFF; USB/Bolt receivers use 0xFF for direct or 0x01..0x06 for paired slots.
-        let dev_idx = if info.bustype == 0x0005 { 0xFF } else { 0xFF };
+
+        let candidate_indices: &[u8] = if info.bustype == 0x0005 {
+            &[0xFF]
+        } else {
+            &[0xFF, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06]
+        };
 
         let mut dev = Self {
             file,
             info,
-            dev_idx,
+            dev_idx: 0xFF,
             name: String::new(),
             features: HashMap::new(),
+            controls: Vec::new(),
+            hosts: Vec::new(),
         };
 
-        // Probe IRoot ping on 0xFF; if it fails on USB, try slot 1.
-        if dev.probe_features().is_err() && dev.info.bustype != 0x0005 {
-            dev.dev_idx = 0x01;
-            dev.probe_features()?;
+        let mut found = false;
+        for &idx in candidate_indices {
+            dev.dev_idx = idx;
+            dev.features.clear();
+            if dev.probe_features().is_ok() {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Device did not respond to HID++ 2.0 IRoot",
+            ));
         }
 
         dev.name = dev
             .read_device_name()
             .unwrap_or_else(|| dev.info.hid_name.clone());
+        dev.controls = dev.discover_controls();
+        dev.hosts = dev.read_hosts();
 
         Ok(dev)
     }
@@ -139,32 +188,34 @@ impl HidppDevice {
     fn probe_features(&mut self) -> io::Result<()> {
         let wanted = [
             FEAT_DEVICE_NAME,
+            FEAT_BATTERY_STATUS,
             FEAT_UNIFIED_BATTERY,
+            FEAT_CHANGE_HOST,
+            FEAT_HOSTS_INFO,
             FEAT_HAPTIC,
             FEAT_REPROG_V4,
-            FEAT_SMARTSHIFT_ENHANCED,
             FEAT_SMARTSHIFT,
+            FEAT_SMARTSHIFT_ENHANCED,
             FEAT_HIRES_WHEEL,
+            FEAT_THUMB_WHEEL,
             FEAT_ADJUSTABLE_DPI,
         ];
 
-        // Verify device responds to IRoot getFeature(0x0005) or ping.
-        let mut any_ok = false;
-        for feat in wanted {
+        // Quick ping on first feature to avoid waiting 800ms x 12 on dead receiver slots
+        let first = wanted[0];
+        let first_resp = self.request(0x00, 0x00, &[(first >> 8) as u8, (first & 0xFF) as u8])?;
+        if first_resp[0] != 0 {
+            self.features.insert(first, first_resp[0]);
+        }
+
+        for &feat in &wanted[1..] {
             if let Ok(resp) = self.request(0x00, 0x00, &[(feat >> 8) as u8, (feat & 0xFF) as u8]) {
-                any_ok = true;
                 if resp[0] != 0 {
                     self.features.insert(feat, resp[0]);
                 }
             }
         }
 
-        if !any_ok {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Device did not respond to HID++ 2.0 IRoot",
-            ));
-        }
         Ok(())
     }
 
@@ -179,7 +230,7 @@ impl HidppDevice {
 
         self.file.write_all(&pkt)?;
 
-        let deadline = Instant::now() + Duration::from_millis(800);
+        let deadline = Instant::now() + Duration::from_millis(600);
         let mut buf = [0u8; 64];
 
         while Instant::now() < deadline {
@@ -208,7 +259,6 @@ impl HidppDevice {
             if buf[1] != self.dev_idx {
                 continue;
             }
-            // HID++ 2.0 error response: feat_idx == 0xFF
             if buf[2] == 0xFF && buf[3] == feat_idx && (buf[4] & 0x0F) == SW_ID {
                 return Err(io::Error::new(
                     io::ErrorKind::Other,
@@ -239,7 +289,6 @@ impl HidppDevice {
         self.request(idx, fn_id, params)
     }
 
-    /// Non-blocking poll for incoming HID++ notifications (diverted buttons, SmartShift, battery, etc.).
     pub fn poll_event(&mut self, timeout_ms: i32) -> Option<HidppEvent> {
         let mut pfd = libc::pollfd {
             fd: self.file.as_raw_fd(),
@@ -269,12 +318,39 @@ impl HidppDevice {
                     return Some(HidppEvent::DivertedCids(cids));
                 }
             }
-            // Any other HID++ notification (SmartShift mode switch, battery, HiRes wheel, etc.)
             if (buf[3] & 0x0F) == 0 {
                 return Some(HidppEvent::HardwareStateChanged);
             }
         }
         None
+    }
+
+    /// Dynamically enumerate every divertable control via 0x1B04 (skipping Left/Right click for safety).
+    fn discover_controls(&mut self) -> Vec<ControlInfo> {
+        let mut list = Vec::new();
+        let Ok(cnt_resp) = self.feature_request(FEAT_REPROG_V4, 0x00, &[]) else {
+            return list;
+        };
+        let count = cnt_resp[0].min(32);
+        for i in 0..count {
+            let Ok(info) = self.feature_request(FEAT_REPROG_V4, 0x01, &[i]) else {
+                continue;
+            };
+            let cid = u16::from_be_bytes([info[0], info[1]]);
+            let flags = info[4];
+            if cid == 0x0050 || cid == 0x0051 {
+                continue; // never expose primary Left / Right click for diversion
+            }
+            if (flags & KEY_FLAG_DIVERTABLE) == 0 {
+                continue;
+            }
+            let slug = cid_slug(cid);
+            let name = cid_name(cid)
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("Button 0x{cid:04X}"));
+            list.push(ControlInfo { cid, slug, name });
+        }
+        list
     }
 
     pub fn read_device_name(&mut self) -> Option<String> {
@@ -297,10 +373,15 @@ impl HidppDevice {
     }
 
     pub fn read_battery(&mut self) -> Option<(u8, bool)> {
-        let resp = self.feature_request(FEAT_UNIFIED_BATTERY, 0x01, &[]).ok()?;
-        let pct = resp[0];
-        let charging = matches!(resp[2], 1 | 2 | 3);
-        Some((pct, charging))
+        if self.features.contains_key(&FEAT_UNIFIED_BATTERY) {
+            let resp = self.feature_request(FEAT_UNIFIED_BATTERY, 0x01, &[]).ok()?;
+            return Some((resp[0], matches!(resp[2], 1 | 2 | 3)));
+        }
+        if self.features.contains_key(&FEAT_BATTERY_STATUS) {
+            let resp = self.feature_request(FEAT_BATTERY_STATUS, 0x00, &[]).ok()?;
+            return Some((resp[0], matches!(resp[2], 1 | 2 | 3)));
+        }
+        None
     }
 
     pub fn read_dpi(&mut self) -> Option<u16> {
@@ -327,15 +408,10 @@ impl HidppDevice {
             let resp = self
                 .feature_request(FEAT_SMARTSHIFT_ENHANCED, 0x01, &[])
                 .ok()?;
-            let ratchet = resp[0] == 2;
-            let threshold = resp[1];
-            let torque = Some(resp[2]);
-            Some((ratchet, threshold, torque))
+            Some((resp[0] == 2, resp[1], Some(resp[2])))
         } else if self.features.contains_key(&FEAT_SMARTSHIFT) {
             let resp = self.feature_request(FEAT_SMARTSHIFT, 0x00, &[]).ok()?;
-            let ratchet = resp[0] == 2;
-            let threshold = resp[1];
-            Some((ratchet, threshold, None))
+            Some((resp[0] == 2, resp[1], None))
         } else {
             None
         }
@@ -365,6 +441,35 @@ impl HidppDevice {
         }
     }
 
+    pub fn read_scroll_invert(&mut self) -> Option<bool> {
+        let resp = self.feature_request(FEAT_HIRES_WHEEL, 0x01, &[]).ok()?;
+        Some((resp[0] & 0x04) != 0)
+    }
+
+    pub fn set_scroll_invert(&mut self, invert: bool) -> io::Result<()> {
+        let cur = self
+            .feature_request(FEAT_HIRES_WHEEL, 0x01, &[])
+            .map(|r| r[0])
+            .unwrap_or(0x02);
+        let next = if invert { cur | 0x04 } else { cur & !0x04 };
+        self.feature_request(FEAT_HIRES_WHEEL, 0x02, &[next])?;
+        Ok(())
+    }
+
+    pub fn read_thumb_invert(&mut self) -> Option<bool> {
+        let resp = self.feature_request(FEAT_THUMB_WHEEL, 0x01, &[]).ok()?;
+        Some((resp[1] & 0x01) != 0)
+    }
+
+    pub fn set_thumb_invert(&mut self, invert: bool) -> io::Result<()> {
+        let cur = self
+            .feature_request(FEAT_THUMB_WHEEL, 0x01, &[])
+            .unwrap_or([0u8; 16]);
+        let next_b1 = if invert { cur[1] | 0x01 } else { cur[1] & !0x01 };
+        self.feature_request(FEAT_THUMB_WHEEL, 0x02, &[cur[0], next_b1])?;
+        Ok(())
+    }
+
     pub fn read_haptic(&mut self) -> Option<u8> {
         let resp = self.feature_request(FEAT_HAPTIC, 0x01, &[]).ok()?;
         if (resp[0] & 0x01) == 0 {
@@ -385,8 +490,68 @@ impl HidppDevice {
         Ok(())
     }
 
+    pub fn read_hosts(&mut self) -> Vec<HostEntry> {
+        let mut out = Vec::new();
+        let Ok(info) = self.feature_request(FEAT_CHANGE_HOST, 0x00, &[]) else {
+            return out;
+        };
+        let num_hosts = info[0].min(6);
+        let cur_host = info[1];
+
+        for h in 0..num_hosts {
+            let mut name = format!("Host {}", h + 1);
+            if self.features.contains_key(&FEAT_HOSTS_INFO) {
+                if let Ok(desc) = self.feature_request(FEAT_HOSTS_INFO, 0x01, &[h]) {
+                    let name_len = desc[3] as usize;
+                    if name_len > 0 && name_len <= 48 {
+                        let mut bytes = Vec::with_capacity(name_len);
+                        while bytes.len() < name_len {
+                            let Ok(chunk) = self.feature_request(
+                                FEAT_HOSTS_INFO,
+                                0x03,
+                                &[h, bytes.len() as u8],
+                            ) else {
+                                break;
+                            };
+                            let take = (name_len - bytes.len()).min(14);
+                            bytes.extend_from_slice(&chunk[2..2 + take]);
+                        }
+                        if let Ok(s) = String::from_utf8(bytes) {
+                            let trimmed = s.trim_end_matches('\0').trim();
+                            if !trimmed.is_empty() {
+                                name = trimmed.to_string();
+                            }
+                        }
+                    }
+                }
+            }
+            out.push(HostEntry {
+                index: h,
+                name,
+                active: h == cur_host,
+            });
+        }
+        out
+    }
+
+    pub fn switch_host(&mut self, host_idx: u8) -> io::Result<()> {
+        // 0x1814 fn 0x01 switches immediately and disconnects from this host (no reply expected)
+        let Some(&idx) = self.features.get(&FEAT_CHANGE_HOST) else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "ChangeHost not supported",
+            ));
+        };
+        let mut pkt = [0u8; LONG_LEN];
+        pkt[0] = REPORT_LONG;
+        pkt[1] = self.dev_idx;
+        pkt[2] = idx;
+        pkt[3] = (0x01 << 4) | (SW_ID & 0x0F);
+        pkt[4] = host_idx;
+        self.file.write_all(&pkt)
+    }
+
     pub fn set_cid_divert(&mut self, cid: u16, divert: bool) -> io::Result<()> {
-        // flags: bit0 = divert, bit1 = dvalid (0x03 to divert, 0x02 to undivert)
         let flags = if divert { 0x03 } else { 0x02 };
         self.feature_request(
             FEAT_REPROG_V4,
@@ -407,6 +572,8 @@ impl HidppDevice {
                 Some((r, th, tq)) => (Some(r), Some(th), tq),
                 None => (None, None, None),
             };
+        let scroll_invert = self.read_scroll_invert();
+        let thumb_invert = self.read_thumb_invert();
         let haptic_level = self.read_haptic();
 
         DeviceState {
@@ -420,30 +587,18 @@ impl HidppDevice {
             smartshift_ratchet,
             smartshift_threshold,
             smartshift_torque,
+            scroll_invert,
+            thumb_invert,
             haptic_level,
+            hosts: self.hosts.clone(),
+            controls: self.controls.clone(),
             has_haptic: self.features.contains_key(&FEAT_HAPTIC),
             has_smartshift: self.features.contains_key(&FEAT_SMARTSHIFT_ENHANCED)
                 || self.features.contains_key(&FEAT_SMARTSHIFT),
             has_dpi: self.features.contains_key(&FEAT_ADJUSTABLE_DPI),
+            has_scroll_invert: self.features.contains_key(&FEAT_HIRES_WHEEL),
+            has_thumb_invert: self.features.contains_key(&FEAT_THUMB_WHEEL),
             has_reprog: self.features.contains_key(&FEAT_REPROG_V4),
-        }
-    }
-}
-
-pub fn cid_from_name(name: &str) -> Option<u16> {
-    match name.to_ascii_lowercase().as_str() {
-        "middle" => Some(0x0052),
-        "back" => Some(0x0053),
-        "forward" => Some(0x0056),
-        "gesture" | "thumb" => Some(0x00C3),
-        "smartshift" | "mode" => Some(0x00C4),
-        "haptic" | "actions" => Some(0x01A0),
-        other => {
-            if let Some(hex) = other.strip_prefix("0x") {
-                u16::from_str_radix(hex, 16).ok()
-            } else {
-                other.parse::<u16>().ok()
-            }
         }
     }
 }

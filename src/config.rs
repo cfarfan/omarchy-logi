@@ -21,6 +21,8 @@ pub struct ProfileSettings {
     pub smartshift: Option<String>,
     pub smartshift_threshold: Option<u8>,
     pub smartshift_torque: Option<u8>,
+    pub scroll_invert: Option<bool>,
+    pub thumb_invert: Option<bool>,
     pub haptic: Option<u8>,
     /// Map of Logitech button name (back, forward, gesture, haptic, middle) -> key combo (e.g. "Ctrl+Tab")
     #[serde(default)]

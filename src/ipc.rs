@@ -22,8 +22,11 @@ pub enum IpcRequest {
     StepDpi { delta: i16 },
     SetSmartShift { ratchet: bool },
     ToggleSmartShift,
+    ToggleScrollInvert,
+    ToggleThumbInvert,
     SetHaptic { level: u8 },
     StepHaptic { delta: i16 },
+    SwitchHost { index: u8 },
     SetProfile { name: String },
     SetButton {
         profile: String,
@@ -40,48 +43,7 @@ pub struct DaemonStatus {
     pub active_window_class: String,
     pub profiles: Vec<String>,
     pub buttons: HashMap<String, String>,
-    pub device: Option<DeviceStateSnapshot>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeviceStateSnapshot {
-    pub path: String,
-    pub name: String,
-    pub vid: u16,
-    pub pid: u16,
-    pub battery_pct: Option<u8>,
-    pub battery_charging: bool,
-    pub dpi: Option<u16>,
-    pub smartshift_ratchet: Option<bool>,
-    pub smartshift_threshold: Option<u8>,
-    pub smartshift_torque: Option<u8>,
-    pub haptic_level: Option<u8>,
-    pub has_haptic: bool,
-    pub has_smartshift: bool,
-    pub has_dpi: bool,
-    pub has_reprog: bool,
-}
-
-impl From<DeviceState> for DeviceStateSnapshot {
-    fn from(d: DeviceState) -> Self {
-        Self {
-            path: d.path,
-            name: d.name,
-            vid: d.vid,
-            pid: d.pid,
-            battery_pct: d.battery_pct,
-            battery_charging: d.battery_charging,
-            dpi: d.dpi,
-            smartshift_ratchet: d.smartshift_ratchet,
-            smartshift_threshold: d.smartshift_threshold,
-            smartshift_torque: d.smartshift_torque,
-            haptic_level: d.haptic_level,
-            has_haptic: d.has_haptic,
-            has_smartshift: d.has_smartshift,
-            has_dpi: d.has_dpi,
-            has_reprog: d.has_reprog,
-        }
-    }
+    pub device: Option<DeviceState>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

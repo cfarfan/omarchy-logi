@@ -156,6 +156,21 @@ def save_config(data: dict) -> None:
     subprocess.run(["omarchy-logi", "reload"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def query_discovered_buttons() -> list[tuple[str, str, str]]:
+    try:
+        out = subprocess.check_output(["omarchy-logi", "status"], text=True, timeout=2)
+        parsed = json.loads(out)
+        controls = (parsed.get("status") or {}).get("device", {}).get("controls") or []
+        if controls:
+            return [
+                (c["slug"], c["name"], f"HID++ Control 0x{int(c['cid']):04X}")
+                for c in controls
+            ]
+    except Exception:
+        pass
+    return BUTTONS
+
+
 def list_open_window_classes() -> list[str]:
     try:
         out = subprocess.check_output(["hyprctl", "clients", "-j"], text=True, timeout=2)
@@ -440,7 +455,8 @@ class LogiConfigWindow(Adw.ApplicationWindow):
             description="Click any button to record a shortcut, pick a quick action, or run a command.",
         )
         self.btn_rows = {}
-        for btn_id, title, subtitle in BUTTONS:
+        self.active_buttons = query_discovered_buttons()
+        for btn_id, title, subtitle in self.active_buttons:
             row = Adw.ActionRow(title=title, subtitle=subtitle)
             row.set_activatable(True)
             badge = Gtk.Label(label="Native")
@@ -457,7 +473,7 @@ class LogiConfigWindow(Adw.ApplicationWindow):
 
         self._rebuild_profile_list()
         if initial_button and initial_button in self.btn_rows:
-            title = dict((b[0], b[1]) for b in BUTTONS)[initial_button]
+            title = dict((b[0], b[1]) for b in self.active_buttons)[initial_button]
             self._open_button_dialog(None, initial_button, title)
 
     def _profile_names(self) -> list[str]:

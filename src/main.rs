@@ -1,3 +1,4 @@
+mod cids;
 mod config;
 mod hidpp;
 mod hyprland;
@@ -14,18 +15,18 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use cids::cid_from_slug;
 use config::{AppConfig, ProfileSettings};
-use hidpp::{HidppDevice, HidppEvent, cid_from_name, discover_logitech_hidraw};
+use hidpp::{DeviceState, HidppDevice, HidppEvent, discover_logitech_hidraw};
 use ipc::{
-    DaemonStatus, DeviceStateSnapshot, IpcRequest, IpcResponse, run_watch_client, send_request,
-    socket_path,
+    DaemonStatus, IpcRequest, IpcResponse, run_watch_client, send_request, socket_path,
 };
 use uinput::VirtualKeyboard;
 
 struct DaemonState {
     config: AppConfig,
     device: Option<HidppDevice>,
-    snapshot: Option<DeviceStateSnapshot>,
+    snapshot: Option<DeviceState>,
     active_profile: String,
     manual_profile: Option<String>,
     active_window_class: String,
@@ -127,7 +128,7 @@ impl DaemonState {
                         dev.info.path.display()
                     );
                     let snap = dev.snapshot();
-                    self.snapshot = Some(snap.into());
+                    self.snapshot = Some(snap);
                     self.device = Some(dev);
                     self.last_battery_poll = Instant::now();
                     let prof = self.active_profile.clone();
@@ -142,7 +143,7 @@ impl DaemonState {
     fn refresh_snapshot(&mut self) {
         if let Some(dev) = self.device.as_mut() {
             let snap = dev.snapshot();
-            self.snapshot = Some(snap.into());
+            self.snapshot = Some(snap);
             self.last_battery_poll = Instant::now();
         }
     }
@@ -175,6 +176,12 @@ impl DaemonState {
             if p.settings.smartshift_torque.is_some() {
                 merged.smartshift_torque = p.settings.smartshift_torque;
             }
+            if p.settings.scroll_invert.is_some() {
+                merged.scroll_invert = p.settings.scroll_invert;
+            }
+            if p.settings.thumb_invert.is_some() {
+                merged.thumb_invert = p.settings.thumb_invert;
+            }
             if p.settings.haptic.is_some() {
                 merged.haptic = p.settings.haptic;
             }
@@ -193,7 +200,7 @@ impl DaemonState {
         let mut new_button_names: HashMap<String, String> = HashMap::new();
         for (btn, combo) in &settings.buttons {
             if !combo.trim().is_empty() {
-                if let Some(cid) = cid_from_name(btn) {
+                if let Some(cid) = cid_from_slug(btn) {
                     new_buttons.insert(cid, combo.clone());
                     new_button_names.insert(btn.to_ascii_lowercase(), combo.clone());
                 }
@@ -213,6 +220,16 @@ impl DaemonState {
                     settings.smartshift_threshold,
                     settings.smartshift_torque,
                 );
+            }
+            if let Some(inv) = settings.scroll_invert {
+                if dev.features.contains_key(&hidpp::FEAT_HIRES_WHEEL) {
+                    let _ = dev.set_scroll_invert(inv);
+                }
+            }
+            if let Some(inv) = settings.thumb_invert {
+                if dev.features.contains_key(&hidpp::FEAT_THUMB_WHEEL) {
+                    let _ = dev.set_thumb_invert(inv);
+                }
             }
             if let Some(haptic) = settings.haptic {
                 if dev.features.contains_key(&hidpp::FEAT_HAPTIC) {
@@ -264,7 +281,7 @@ impl DaemonState {
         combo: &str,
     ) -> Result<(), String> {
         let btn_key = button.trim().to_ascii_lowercase();
-        if cid_from_name(&btn_key).is_none() {
+        if cid_from_slug(&btn_key).is_none() {
             return Err(format!("Unknown button '{button}'"));
         }
         let clean_combo = combo.trim();
@@ -348,6 +365,26 @@ impl DaemonState {
                     dev.set_smartshift(!cur, None, None)
                         .map_err(|e| e.to_string())
                 }
+                None => Err("No Logitech device connected".into()),
+            },
+            IpcRequest::ToggleScrollInvert => match self.device.as_mut() {
+                Some(dev) => {
+                    changed = true;
+                    let cur = dev.read_scroll_invert().unwrap_or(false);
+                    dev.set_scroll_invert(!cur).map_err(|e| e.to_string())
+                }
+                None => Err("No Logitech device connected".into()),
+            },
+            IpcRequest::ToggleThumbInvert => match self.device.as_mut() {
+                Some(dev) => {
+                    changed = true;
+                    let cur = dev.read_thumb_invert().unwrap_or(false);
+                    dev.set_thumb_invert(!cur).map_err(|e| e.to_string())
+                }
+                None => Err("No Logitech device connected".into()),
+            },
+            IpcRequest::SwitchHost { index } => match self.device.as_mut() {
+                Some(dev) => dev.switch_host(index).map_err(|e| e.to_string()),
                 None => Err("No Logitech device connected".into()),
             },
             IpcRequest::SetHaptic { level } => match self.device.as_mut() {
@@ -538,6 +575,9 @@ fn print_usage() {
            step-dpi <+N|-N>                    Adjust DPI by delta\n\
            set-smartshift <ratchet|freespin>   Set SmartShift wheel mode\n\
            toggle-smartshift                   Toggle SmartShift ratchet / free-spin\n\
+           toggle-scroll-invert                Toggle natural/inverted scroll wheel\n\
+           toggle-thumb-invert                 Toggle inverted thumb wheel\n\
+           switch-host <1..6>                  Switch Easy-Switch host slot\n\
            set-haptic <0..100>                 Set haptic feedback level (0 = off)\n\
            step-haptic <+N|-N>                 Adjust haptic level by delta\n\
            set-profile <name|auto>             Switch profile manually or return to auto\n\
@@ -599,6 +639,19 @@ fn main() {
             IpcRequest::SetSmartShift { ratchet }
         }
         "toggle-smartshift" => IpcRequest::ToggleSmartShift,
+        "toggle-scroll-invert" => IpcRequest::ToggleScrollInvert,
+        "toggle-thumb-invert" => IpcRequest::ToggleThumbInvert,
+        "switch-host" => {
+            let slot = args
+                .get(1)
+                .and_then(|s| s.parse::<u8>().ok())
+                .filter(|&n| (1..=6).contains(&n))
+                .unwrap_or_else(|| {
+                    eprintln!("Error: expected host slot 1..6");
+                    std::process::exit(1);
+                });
+            IpcRequest::SwitchHost { index: slot - 1 }
+        }
         "set-haptic" => {
             let level = args
                 .get(1)
