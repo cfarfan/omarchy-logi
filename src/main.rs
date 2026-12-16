@@ -242,8 +242,9 @@ impl DaemonState {
                 for &old_cid in self.diverted_cids.difference(&wanted_cids) {
                     let _ = dev.set_cid_divert(old_cid, false);
                 }
-                for &new_cid in wanted_cids.difference(&self.diverted_cids) {
-                    let _ = dev.set_cid_divert(new_cid, true);
+                // Always re-apply divert for all wanted CIDs so BLE idle-sleep never leaves them undiverted.
+                for &cid in &wanted_cids {
+                    let _ = dev.set_cid_divert(cid, true);
                 }
                 self.diverted_cids = wanted_cids;
             }
@@ -473,6 +474,13 @@ impl DaemonState {
                     self.prev_pressed_cids = pressed;
                 }
                 HidppEvent::HardwareStateChanged => {
+                    // Mouse may have woken from BLE sleep (resetting temporary diverts); re-assert them.
+                    let cids: Vec<u16> = self.diverted_cids.iter().copied().collect();
+                    if let Some(dev) = self.device.as_mut() {
+                        for cid in cids {
+                            let _ = dev.set_cid_divert(cid, true);
+                        }
+                    }
                     self.refresh_snapshot();
                     self.broadcast();
                 }
