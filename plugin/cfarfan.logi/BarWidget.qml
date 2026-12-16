@@ -13,6 +13,7 @@ BarWidget {
 
   property bool popupOpen: false
   property int activeTab: 0
+  property bool managingProfiles: false
   property string editingButtonId: ""
   property string editingButtonLabel: ""
   property string draftAction: ""
@@ -38,6 +39,7 @@ BarWidget {
   property int hapticLevel: 0
   property string activeProfile: "default"
   property var profiles: ["default"]
+  property var openWindows: []
   property var buttonMap: ({})
   property var deviceControls: []
   property var hosts: []
@@ -78,6 +80,7 @@ BarWidget {
   function close() {
     popupOpen = false
     editingButtonId = ""
+    managingProfiles = false
   }
 
   function sanitize(text) {
@@ -178,6 +181,7 @@ BarWidget {
       root.connected = !!st.connected
       root.activeProfile = st.active_profile ? String(st.active_profile) : "default"
       root.profiles = Array.isArray(st.profiles) && st.profiles.length > 0 ? st.profiles : ["default"]
+      root.openWindows = Array.isArray(st.open_windows) ? st.open_windows : []
       root.buttonMap = st.buttons ? st.buttons : ({})
 
       if (st.device) {
@@ -285,6 +289,7 @@ BarWidget {
         root.popupOpen = !root.popupOpen
         if (!root.popupOpen) {
           root.editingButtonId = ""
+          root.managingProfiles = false
         } else {
           root.runAction(["status"])
         }
@@ -332,7 +337,7 @@ BarWidget {
 
       // ================= MAIN VIEW =================
       Column {
-        visible: root.editingButtonId === ""
+        visible: root.editingButtonId === "" && !root.managingProfiles
         width: parent.width
         spacing: Style.space(10)
 
@@ -456,40 +461,78 @@ BarWidget {
             font.pixelSize: Style.font.body
           }
 
-          Rectangle {
+          Row {
             width: column.controlWidth
             height: column.controlHeight
-            radius: Style.cornerRadius
-            color: profileArea.containsMouse ? column.hoverFill : "transparent"
-            border.width: 1
-            border.color: profileArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+            spacing: Style.space(4)
 
-            Text {
-              anchors.centerIn: parent
-              textFormat: Text.PlainText
-              text: root.activeProfile
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              font.bold: true
+            Rectangle {
+              width: parent.width - column.stepBtnWidth - Style.space(4)
+              height: column.controlHeight
+              radius: Style.cornerRadius
+              color: profileArea.containsMouse ? column.hoverFill : "transparent"
+              border.width: 1
+              border.color: profileArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+              Text {
+                anchors.centerIn: parent
+                width: parent.width - Style.space(8)
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: root.activeProfile
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+
+              MouseArea {
+                id: profileArea
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                cursorShape: Qt.PointingHandCursor
+                onClicked: function(mouse) {
+                  if (mouse.button === Qt.RightButton) {
+                    root.runAction(["set-profile", "auto"])
+                    return
+                  }
+                  var list = root.profiles
+                  if (!list || list.length === 0) return
+                  var idx = list.indexOf(root.activeProfile)
+                  var next = list[(idx + 1) % list.length]
+                  root.runAction(["set-profile", next])
+                }
+              }
             }
 
-            MouseArea {
-              id: profileArea
-              anchors.fill: parent
-              hoverEnabled: true
-              acceptedButtons: Qt.LeftButton | Qt.RightButton
-              cursorShape: Qt.PointingHandCursor
-              onClicked: function(mouse) {
-                if (mouse.button === Qt.RightButton) {
-                  root.runAction(["set-profile", "auto"])
-                  return
+            Rectangle {
+              width: column.stepBtnWidth
+              height: column.controlHeight
+              radius: Style.cornerRadius
+              color: manageProfArea.containsMouse ? column.hoverFill : "transparent"
+              border.width: 1
+              border.color: manageProfArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "⚙"
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
+
+              MouseArea {
+                id: manageProfArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                  root.runAction(["status"])
+                  root.managingProfiles = true
                 }
-                var list = root.profiles
-                if (!list || list.length === 0) return
-                var idx = list.indexOf(root.activeProfile)
-                var next = list[(idx + 1) % list.length]
-                root.runAction(["set-profile", next])
               }
             }
           }
@@ -846,6 +889,251 @@ BarWidget {
             color: Commons.Color.popups.textMuted || Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Math.max(10, Style.font.body - 2)
+          }
+        }
+      }
+
+      // ================= INLINE PROFILES MANAGER VIEW =================
+      Column {
+        visible: root.managingProfiles && root.editingButtonId === ""
+        width: parent.width
+        spacing: Style.space(8)
+
+        // Header: Back + Title + "+ New"
+        Row {
+          width: parent.width
+          spacing: Style.space(6)
+
+          Rectangle {
+            width: Style.space(64)
+            height: Style.space(26)
+            radius: Style.cornerRadius
+            color: profBackArea.containsMouse ? column.hoverFill : "transparent"
+            border.width: 1
+            border.color: profBackArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: strings.t("editor.back")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            MouseArea {
+              id: profBackArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.managingProfiles = false
+            }
+          }
+
+          Text {
+            width: parent.width - Style.space(132)
+            anchors.verticalCenter: parent.verticalCenter
+            horizontalAlignment: Text.AlignHCenter
+            textFormat: Text.PlainText
+            text: strings.t("profiles.title")
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+
+          Rectangle {
+            width: Style.space(56)
+            height: Style.space(26)
+            radius: Style.cornerRadius
+            color: newProfArea.containsMouse ? column.activeTabFill : column.hoverFill
+            border.width: 1
+            border.color: Commons.Color.popups.accent
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: strings.t("profiles.new")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
+
+            MouseArea {
+              id: newProfArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: {
+                root.close()
+                if (root.bar) root.bar.run("omarchy-logi-prompt create")
+              }
+            }
+          }
+        }
+
+        // Existing profiles list
+        Repeater {
+          model: root.profiles
+
+          Row {
+            width: column.width
+            spacing: Style.space(4)
+
+            readonly property bool isDefault: String(modelData).toLowerCase() === "default"
+            readonly property bool isActive: String(modelData) === root.activeProfile
+
+            Rectangle {
+              width: parent.isDefault ? parent.width : (parent.width - Style.space(64))
+              height: column.controlHeight
+              radius: Style.cornerRadius
+              color: parent.isActive ? column.activeTabFill : (selProfArea.containsMouse ? column.hoverFill : "transparent")
+              border.width: 1
+              border.color: (parent.isActive || selProfArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.leftMargin: Style.space(8)
+                anchors.right: parent.right
+                anchors.rightMargin: Style.space(8)
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: String(modelData)
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: parent.parent.isActive
+              }
+
+              MouseArea {
+                id: selProfArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                  root.runAction(["set-profile", String(modelData)])
+                  root.managingProfiles = false
+                }
+              }
+            }
+
+            // Rename button
+            Rectangle {
+              visible: !parent.isDefault
+              width: Style.space(28)
+              height: column.controlHeight
+              radius: Style.cornerRadius
+              color: renProfArea.containsMouse ? column.hoverFill : "transparent"
+              border.width: 1
+              border.color: renProfArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "✎"
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
+
+              MouseArea {
+                id: renProfArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                  var pName = String(modelData)
+                  root.close()
+                  if (root.bar) root.bar.run("omarchy-logi-prompt rename " + JSON.stringify(pName))
+                }
+              }
+            }
+
+            // Delete button
+            Rectangle {
+              visible: !parent.isDefault
+              width: Style.space(28)
+              height: column.controlHeight
+              radius: Style.cornerRadius
+              color: delProfArea.containsMouse ? column.hoverFill : "transparent"
+              border.width: 1
+              border.color: delProfArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "✕"
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
+
+              MouseArea {
+                id: delProfArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.runAction(["delete-profile", String(modelData)])
+              }
+            }
+          }
+        }
+
+        // Quick Add from Open Apps
+        Text {
+          visible: root.openWindows.length > 0
+          width: parent.width
+          textFormat: Text.PlainText
+          text: strings.t("profiles.openApps")
+          color: Commons.Color.popups.textMuted || Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Math.max(10, Style.font.body - 1)
+          font.bold: true
+        }
+
+        Grid {
+          visible: root.openWindows.length > 0
+          width: parent.width
+          columns: 2
+          spacing: Style.space(4)
+
+          Repeater {
+            model: root.openWindows.slice(0, 6)
+
+            Rectangle {
+              width: (column.width - Style.space(4)) / 2
+              height: Style.space(24)
+              radius: Style.cornerRadius
+              color: addAppArea.containsMouse ? column.hoverFill : "transparent"
+              border.width: 1
+              border.color: addAppArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+
+              Text {
+                anchors.centerIn: parent
+                width: parent.width - Style.space(8)
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: "+ " + String(modelData)
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Math.max(10, Style.font.body - 2)
+              }
+
+              MouseArea {
+                id: addAppArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                  var cls = String(modelData)
+                  root.runAction(["create-profile", cls, "(?i)" + cls])
+                  root.managingProfiles = false
+                }
+              }
+            }
           }
         }
       }
