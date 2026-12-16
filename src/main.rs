@@ -222,9 +222,7 @@ impl DaemonState {
         self.ensure_device();
         let res: Result<(), String> = match req {
             IpcRequest::Status => {
-                if self.last_battery_poll.elapsed() > Duration::from_secs(30) {
-                    self.refresh_snapshot();
-                }
+                self.refresh_snapshot();
                 Ok(())
             }
             IpcRequest::SetDpi { dpi } => match self.device.as_mut() {
