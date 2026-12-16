@@ -35,3 +35,7 @@ omarchy-logi reload
 ## Configuration
 
 Edit `~/.config/omarchy-logi/config.toml` (auto-created on first run) and run `omarchy-logi reload`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

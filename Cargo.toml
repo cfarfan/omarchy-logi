@@ -2,6 +2,7 @@
 name = "omarchy-logi"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "Native Logitech HID++ 2.0 daemon and Hyprland per-app profile switcher for Omarchy"
 
 [dependencies]
