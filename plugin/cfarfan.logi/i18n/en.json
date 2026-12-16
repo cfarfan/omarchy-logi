@@ -22,6 +22,6 @@
   "value.auto": "Auto",
   "value.charging": "%1% (Charging)",
   "value.percent": "%1%",
-  "hint.buttons": "Click to cycle · Right-click to reset",
-  "action.editConfig": "Edit config.toml"
+  "hint.buttons": "Click to configure · Right-click to reset",
+  "action.editConfig": "Configure Buttons & Profiles..."
 }
