@@ -48,8 +48,8 @@ BarWidget {
   readonly property var quickActions: [
     { label: "Native", value: "native" },
     { label: "Screenshot", value: "exec:omarchy-capture-screenshot" },
-    { label: "Workspace ←", value: "exec:hyprctl dispatch workspace r-1" },
-    { label: "Workspace →", value: "exec:hyprctl dispatch workspace r+1" },
+    { label: "Workspace ←", value: "exec:hyprctl dispatch \"hl.dsp.focus({ workspace = 'r-1' })\"" },
+    { label: "Workspace →", value: "exec:hyprctl dispatch \"hl.dsp.focus({ workspace = 'r+1' })\"" },
     { label: "Omarchy Menu", value: "exec:omarchy-menu toggle root" },
     { label: "Play / Pause", value: "PlayPause" },
     { label: "Next Track", value: "NextSong" },
