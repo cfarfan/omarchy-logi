@@ -323,15 +323,15 @@ BarWidget {
         0.22
       )
       readonly property color hoverFill: Qt.rgba(
-        Commons.Color.popups.accent.r,
-        Commons.Color.popups.accent.g,
-        Commons.Color.popups.accent.b,
+        Commons.Color.accent.r,
+        Commons.Color.accent.g,
+        Commons.Color.accent.b,
         0.25
       )
       readonly property color activeTabFill: Qt.rgba(
-        Commons.Color.popups.accent.r,
-        Commons.Color.popups.accent.g,
-        Commons.Color.popups.accent.b,
+        Commons.Color.accent.r,
+        Commons.Color.accent.g,
+        Commons.Color.accent.b,
         0.35
       )
 
@@ -385,7 +385,7 @@ BarWidget {
             radius: Style.cornerRadius
             color: root.activeTab === 0 ? column.activeTabFill : (tab0Area.containsMouse ? column.hoverFill : "transparent")
             border.width: 1
-            border.color: root.activeTab === 0 ? Commons.Color.popups.accent : column.subtleBorder
+            border.color: root.activeTab === 0 ? Commons.Color.accent : column.subtleBorder
 
             Text {
               anchors.centerIn: parent
@@ -412,7 +412,7 @@ BarWidget {
             radius: Style.cornerRadius
             color: root.activeTab === 1 ? column.activeTabFill : (tab1Area.containsMouse ? column.hoverFill : "transparent")
             border.width: 1
-            border.color: root.activeTab === 1 ? Commons.Color.popups.accent : column.subtleBorder
+            border.color: root.activeTab === 1 ? Commons.Color.accent : column.subtleBorder
 
             Text {
               anchors.centerIn: parent
@@ -472,7 +472,7 @@ BarWidget {
               radius: Style.cornerRadius
               color: profileArea.containsMouse ? column.hoverFill : "transparent"
               border.width: 1
-              border.color: profileArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: profileArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
@@ -513,7 +513,7 @@ BarWidget {
               radius: Style.cornerRadius
               color: manageProfArea.containsMouse ? column.hoverFill : "transparent"
               border.width: 1
-              border.color: manageProfArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: manageProfArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
@@ -571,7 +571,7 @@ BarWidget {
                 radius: Style.cornerRadius
                 color: dpiDownArea.containsMouse ? column.hoverFill : "transparent"
                 border.width: 1
-                border.color: dpiDownArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+                border.color: dpiDownArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
                 Text {
                   anchors.centerIn: parent
@@ -610,7 +610,7 @@ BarWidget {
                 radius: Style.cornerRadius
                 color: dpiUpArea.containsMouse ? column.hoverFill : "transparent"
                 border.width: 1
-                border.color: dpiUpArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+                border.color: dpiUpArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
                 Text {
                   anchors.centerIn: parent
@@ -655,7 +655,7 @@ BarWidget {
               radius: Style.cornerRadius
               color: ssArea.containsMouse ? column.hoverFill : "transparent"
               border.width: 1
-              border.color: ssArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: ssArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
@@ -699,7 +699,7 @@ BarWidget {
               radius: Style.cornerRadius
               color: scArea.containsMouse ? column.hoverFill : "transparent"
               border.width: 1
-              border.color: scArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: scArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
@@ -748,7 +748,7 @@ BarWidget {
                 radius: Style.cornerRadius
                 color: hapDownArea.containsMouse ? column.hoverFill : "transparent"
                 border.width: 1
-                border.color: hapDownArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+                border.color: hapDownArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
                 Text {
                   anchors.centerIn: parent
@@ -789,7 +789,7 @@ BarWidget {
                 radius: Style.cornerRadius
                 color: hapUpArea.containsMouse ? column.hoverFill : "transparent"
                 border.width: 1
-                border.color: hapUpArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+                border.color: hapUpArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
                 Text {
                   anchors.centerIn: parent
@@ -846,7 +846,7 @@ BarWidget {
                 radius: Style.cornerRadius
                 color: btnArea.containsMouse ? column.hoverFill : "transparent"
                 border.width: 1
-                border.color: btnArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+                border.color: btnArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
                 Text {
                   anchors.centerIn: parent
@@ -910,7 +910,7 @@ BarWidget {
             radius: Style.cornerRadius
             color: profBackArea.containsMouse ? column.hoverFill : "transparent"
             border.width: 1
-            border.color: profBackArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+            border.color: profBackArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
             Text {
               anchors.centerIn: parent
@@ -948,7 +948,7 @@ BarWidget {
             radius: Style.cornerRadius
             color: newProfArea.containsMouse ? column.activeTabFill : column.hoverFill
             border.width: 1
-            border.color: Commons.Color.popups.accent
+            border.color: Commons.Color.accent
 
             Text {
               anchors.centerIn: parent
@@ -990,7 +990,7 @@ BarWidget {
               radius: Style.cornerRadius
               color: parent.isActive ? column.activeTabFill : (selProfArea.containsMouse ? column.hoverFill : "transparent")
               border.width: 1
-              border.color: (parent.isActive || selProfArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: (parent.isActive || selProfArea.containsMouse) ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -1027,7 +1027,7 @@ BarWidget {
               radius: Style.cornerRadius
               color: renProfArea.containsMouse ? column.hoverFill : "transparent"
               border.width: 1
-              border.color: renProfArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: renProfArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
@@ -1059,7 +1059,7 @@ BarWidget {
               radius: Style.cornerRadius
               color: delProfArea.containsMouse ? column.hoverFill : "transparent"
               border.width: 1
-              border.color: delProfArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: delProfArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
@@ -1108,7 +1108,7 @@ BarWidget {
               radius: Style.cornerRadius
               color: addAppArea.containsMouse ? column.hoverFill : "transparent"
               border.width: 1
-              border.color: addAppArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: addAppArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
@@ -1155,7 +1155,7 @@ BarWidget {
             radius: Style.cornerRadius
             color: backBtnArea.containsMouse ? column.hoverFill : "transparent"
             border.width: 1
-            border.color: backBtnArea.containsMouse ? Commons.Color.popups.accent : column.subtleBorder
+            border.color: backBtnArea.containsMouse ? Commons.Color.accent : column.subtleBorder
 
             Text {
               anchors.centerIn: parent
@@ -1199,7 +1199,7 @@ BarWidget {
             radius: Style.cornerRadius
             color: root.editorMode === 0 ? column.activeTabFill : (em0Area.containsMouse ? column.hoverFill : "transparent")
             border.width: 1
-            border.color: root.editorMode === 0 ? Commons.Color.popups.accent : column.subtleBorder
+            border.color: root.editorMode === 0 ? Commons.Color.accent : column.subtleBorder
 
             Text {
               anchors.centerIn: parent
@@ -1226,7 +1226,7 @@ BarWidget {
             radius: Style.cornerRadius
             color: root.editorMode === 1 ? column.activeTabFill : (em1Area.containsMouse ? column.hoverFill : "transparent")
             border.width: 1
-            border.color: root.editorMode === 1 ? Commons.Color.popups.accent : column.subtleBorder
+            border.color: root.editorMode === 1 ? Commons.Color.accent : column.subtleBorder
 
             Text {
               anchors.centerIn: parent
@@ -1265,7 +1265,7 @@ BarWidget {
               readonly property bool isSelected: (root.draftAction === modelData.value) || (modelData.value === "native" && root.draftAction === "")
               color: isSelected ? column.activeTabFill : (qaArea.containsMouse ? column.hoverFill : "transparent")
               border.width: 1
-              border.color: (isSelected || qaArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: (isSelected || qaArea.containsMouse) ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
@@ -1308,7 +1308,7 @@ BarWidget {
               radius: Style.cornerRadius
               color: "transparent"
               border.width: 1
-              border.color: root.hasCombo() ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: root.hasCombo() ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
@@ -1332,7 +1332,7 @@ BarWidget {
               opacity: root.hasCombo() ? 1.0 : 0.4
               color: clrComboArea.containsMouse && root.hasCombo() ? column.hoverFill : "transparent"
               border.width: 1
-              border.color: clrComboArea.containsMouse && root.hasCombo() ? Commons.Color.popups.accent : column.subtleBorder
+              border.color: clrComboArea.containsMouse && root.hasCombo() ? Commons.Color.accent : column.subtleBorder
 
               Text {
                 anchors.centerIn: parent
@@ -1359,7 +1359,7 @@ BarWidget {
               opacity: root.hasCombo() ? 1.0 : 0.45
               color: saveComboArea.containsMouse && root.hasCombo() ? column.activeTabFill : column.hoverFill
               border.width: 1
-              border.color: Commons.Color.popups.accent
+              border.color: Commons.Color.accent
 
               Text {
                 anchors.centerIn: parent
@@ -1404,7 +1404,7 @@ BarWidget {
                   || (modelData.id === "shift" && root.modShift)
                 color: isOn ? column.activeTabFill : (modArea.containsMouse ? column.hoverFill : "transparent")
                 border.width: 1
-                border.color: (isOn || modArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
+                border.color: (isOn || modArea.containsMouse) ? Commons.Color.accent : column.subtleBorder
 
                 Text {
                   anchors.centerIn: parent
@@ -1448,7 +1448,7 @@ BarWidget {
                 readonly property bool isPicked: Array.isArray(root.pickedKeys) && root.pickedKeys.indexOf(modelData) >= 0
                 color: isPicked ? column.activeTabFill : (keyArea.containsMouse ? column.hoverFill : "transparent")
                 border.width: 1
-                border.color: (isPicked || keyArea.containsMouse) ? Commons.Color.popups.accent : column.subtleBorder
+                border.color: (isPicked || keyArea.containsMouse) ? Commons.Color.accent : column.subtleBorder
 
                 Text {
                   anchors.centerIn: parent
