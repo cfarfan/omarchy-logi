@@ -7,6 +7,8 @@
   "tab.buttons": "Buttons",
   "label.battery": "Battery",
   "label.profile": "Profile",
+  "profile.auto": "%1 · auto",
+  "profile.editing": "%1 · editing",
   "label.dpi": "DPI",
   "label.smartshift": "SmartShift",
   "label.scrollInvert": "Natural Scroll",

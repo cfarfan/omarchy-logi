@@ -38,6 +38,8 @@ BarWidget {
   property bool hasReprog: false
   property int hapticLevel: 0
   property string activeProfile: "default"
+  // False while a profile is pinned for editing; per-app switching is paused until the popup closes.
+  property bool autoSwitch: true
   property var profiles: ["default"]
   property var openWindows: []
   property var buttonMap: ({})
@@ -76,6 +78,12 @@ BarWidget {
     "Tab", "Space", "Enter", "Esc", "Left", "Right", "Up", "Down",
     "Period", "Comma", "F1", "F2", "F3", "F4", "F5", "F6"
   ]
+
+  // Picking a profile in the popup pins it so its buttons can be edited. Closing the popup hands
+  // control back to per-app switching; otherwise the pin would silently disable every app profile.
+  onPopupOpenChanged: {
+    if (!popupOpen && !autoSwitch) releaseProc.running = true
+  }
 
   function close() {
     popupOpen = false
@@ -180,6 +188,7 @@ BarWidget {
       var st = parsed.status
       root.connected = !!st.connected
       root.activeProfile = st.active_profile ? String(st.active_profile) : "default"
+      root.autoSwitch = st.auto_switch !== false
       root.profiles = Array.isArray(st.profiles) && st.profiles.length > 0 ? st.profiles : ["default"]
       root.openWindows = Array.isArray(st.open_windows) ? st.open_windows : []
       root.buttonMap = st.buttons ? st.buttons : ({})
@@ -229,6 +238,11 @@ BarWidget {
   Commons.Translations {
     id: strings
     directory: Qt.resolvedUrl("i18n")
+  }
+
+  Process {
+    id: releaseProc
+    command: ["omarchy-logi", "set-profile", "auto"]
   }
 
   Process {
@@ -286,15 +300,26 @@ BarWidget {
       if (mouseButton === Qt.RightButton) {
         root.runAction(["status"])
       } else {
-        root.popupOpen = !root.popupOpen
-        if (!root.popupOpen) {
-          root.editingButtonId = ""
-          root.managingProfiles = false
-        } else {
-          root.runAction(["status"])
-        }
+        root.toggle()
       }
     }
+  }
+
+  function toggle() {
+    root.popupOpen = !root.popupOpen
+    if (!root.popupOpen) {
+      root.editingButtonId = ""
+      root.managingProfiles = false
+    } else {
+      root.runAction(["status"])
+    }
+  }
+
+  // omarchy-shell cfarfan.logi toggle, for a key binding.
+  ShellIpc {
+    target: "cfarfan.logi"
+
+    function toggle(): void { root.toggle() }
   }
 
   PopupCard {
@@ -480,7 +505,7 @@ BarWidget {
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
-                text: root.activeProfile
+                text: root.autoSwitch ? strings.t("profile.auto").arg(root.activeProfile) : strings.t("profile.editing").arg(root.activeProfile)
                 color: Commons.Color.popups.text
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body

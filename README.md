@@ -118,7 +118,7 @@ old version afterwards, run `omarchy-restart-shell`.
 Click the **mouse icon + battery %** (`󰍽 100%`) in your Omarchy bar to open the inline popup:
 
 - **Controls tab**:
-  - **Profile**: Left-click cycles profiles · Right-click returns to `auto` · **`⚙`** opens the inline **Profiles Manager** (switch, rename `✎`, delete `✕`, create `+ New`, or 1-click **Quick Add from Open App**)
+  - **Profile**: Left-click cycles which profile you are editing (shown as `name · editing`) · Right-click returns to `auto` · closing the popup always resumes automatic per-app switching · **`⚙`** opens the inline **Profiles Manager** (switch, rename `✎`, delete `✕`, create `+ New`, or 1-click **Quick Add from Open App**)
   - **DPI**: `−` / `+` in `200` DPI steps
   - **SmartShift**: toggle **Ratchet** ↔ **Free-spin**
   - **Natural Scroll**: toggle **On** ↔ **Off**
@@ -148,7 +148,7 @@ Click the **mouse icon + battery %** (`󰍽 100%`) in your Omarchy bar to open t
 | `omarchy-logi set-haptic <0..100>` | Set haptic feedback level (`0` = Off) |
 | `omarchy-logi step-haptic <+N\|-N>` | Adjust haptic level by delta |
 | `omarchy-logi switch-host <1..6>` | Switch Easy-Switch host slot |
-| `omarchy-logi set-profile <name\|auto>` | Switch profile manually or return to auto window matching |
+| `omarchy-logi set-profile <name\|auto>` | Pin a profile (pauses per-app switching) or return to auto window matching |
 | `omarchy-logi create-profile <name> [regex]` | Create a new per-app profile |
 | `omarchy-logi rename-profile <old> <new>` | Rename an existing profile |
 | `omarchy-logi delete-profile <name>` | Delete a profile |
