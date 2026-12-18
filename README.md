@@ -72,18 +72,44 @@ flowchart LR
 ### Quick Install
 
 ```bash
+omarchy plugin add https://github.com/cfarfan/omarchy-logi.git --enable
+~/.config/omarchy/plugins/cfarfan.logi/install.sh
+```
+
+The first command clones this repo as an Omarchy plugin and puts the widget on your bar. The widget
+shows as offline until the second command builds and starts the daemon behind it.
+
+> **Note:** Run `install.sh` as your regular user (do **not** prefix with `sudo`). It prompts for `sudo` internally only to install `/etc/udev/rules.d/60-omarchy-logi.rules`.
+
+### Install from a clone
+
+For development, or to keep the source somewhere else:
+
+```bash
 git clone https://github.com/cfarfan/omarchy-logi.git
 cd omarchy-logi
 ./install.sh
 ```
 
-> **Note:** Run `./install.sh` as your regular user (do **not** prefix with `sudo`). It prompts for `sudo` internally only to install `/etc/udev/rules.d/60-omarchy-logi.rules`.
+Here the installer copies the widget (`manifest.json`, `BarWidget.qml`, `i18n/`) into
+`~/.config/omarchy/plugins/cfarfan.logi`, replacing what is there, so make plugin changes in the clone.
 
-What `./install.sh` does:
+What `install.sh` does:
 1. Compiles `omarchy-logi` in release mode and installs it to `~/.local/bin/omarchy-logi` (plus `omarchy-logi-prompt` for profile rename/create prompts).
 2. Installs [60-omarchy-logi.rules](udev/60-omarchy-logi.rules) to `/etc/udev/rules.d/` (sorted before `73-seat-late.rules` so `uaccess` grants non-root access to Logitech `/dev/hidraw*` and `/dev/uinput`).
-3. Copies the Omarchy bar plugin to `~/.config/omarchy/plugins/cfarfan.logi`, validates it, and adds it to the right section of your bar.
+3. From a clone, copies the Omarchy bar plugin to `~/.config/omarchy/plugins/cfarfan.logi`; either way validates it and adds it to the right section of your bar.
 4. Installs and starts the `omarchy-logi.service` systemd user unit.
+
+### Updating
+
+```bash
+omarchy plugin update cfarfan.logi
+~/.config/omarchy/plugins/cfarfan.logi/install.sh
+```
+
+The first command pulls the new version; the second rebuilds the daemon and restarts it. From a
+clone, `git pull --ff-only` and run `./install.sh` again instead. If the widget still looks like the
+old version afterwards, run `omarchy-restart-shell`.
 
 ---
 

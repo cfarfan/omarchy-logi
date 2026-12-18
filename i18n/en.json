@@ -2,7 +2,7 @@
   "tooltip.connected": "%1 · %2% · %3",
   "tooltip.disconnected": "Logitech: waiting for device",
   "title.disconnected": "No Logitech device",
-  "subtitle.disconnected": "Move or wake your mouse to connect",
+  "subtitle.disconnected": "Move or wake your mouse to connect. First time? Run ~/.config/omarchy/plugins/cfarfan.logi/install.sh in a terminal.",
   "tab.controls": "Controls",
   "tab.buttons": "Buttons",
   "label.battery": "Battery",
