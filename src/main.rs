@@ -255,6 +255,11 @@ impl DaemonState {
     }
 
     fn on_window_changed(&mut self, class: &str, title: &str) {
+        // Layer surfaces (menus, the bar popup, the launcher) report an empty class while they
+        // hold focus. They are not an app, so the profile of the window underneath stays active.
+        if class.is_empty() {
+            return;
+        }
         self.active_window_class = class.to_string();
         if self.manual_profile.is_some() {
             return;
@@ -411,6 +416,23 @@ impl DaemonState {
         Ok(())
     }
 
+    fn focused_window() -> Option<(String, String)> {
+        let out = std::process::Command::new("hyprctl")
+            .args(["activewindow", "-j"])
+            .output()
+            .ok()?;
+        let text = String::from_utf8(out.stdout).ok()?;
+        let class = json::extract_all_strings(&text, "class").into_iter().next()?;
+        let title = json::extract_all_strings(&text, "title")
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        if class.trim().is_empty() {
+            return None;
+        }
+        Some((class, title))
+    }
+
     fn list_open_windows() -> Vec<String> {
         let Ok(out) = std::process::Command::new("hyprctl")
             .args(["clients", "-j"])
@@ -437,6 +459,7 @@ impl DaemonState {
         DaemonStatus {
             connected: self.device.is_some(),
             active_profile: self.active_profile.clone(),
+            auto_switch: self.manual_profile.is_none(),
             active_window_class: self.active_window_class.clone(),
             profiles: self.profile_names(),
             open_windows: Self::list_open_windows(),
@@ -525,8 +548,10 @@ impl DaemonState {
             IpcRequest::SetProfile { ref name } => {
                 if name.eq_ignore_ascii_case("auto") {
                     self.manual_profile = None;
-                    let cls = self.active_window_class.clone();
-                    self.on_window_changed(&cls, "");
+                    let (cls, title) = Self::focused_window()
+                        .unwrap_or_else(|| (self.active_window_class.clone(), String::new()));
+                    self.on_window_changed(&cls, &title);
+                    changed = true;
                 } else {
                     self.manual_profile = Some(name.clone());
                     self.apply_profile_by_name(name);

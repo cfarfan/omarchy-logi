@@ -135,6 +135,7 @@ impl IpcRequest {
 pub struct DaemonStatus {
     pub connected: bool,
     pub active_profile: String,
+    pub auto_switch: bool,
     pub active_window_class: String,
     pub profiles: Vec<String>,
     pub open_windows: Vec<String>,
@@ -212,9 +213,10 @@ impl DaemonStatus {
         };
 
         format!(
-            r#"{{"connected":{},"active_profile":{},"active_window_class":{},"profiles":[{}],"open_windows":[{}],"buttons":{{{}}},"device":{}}}"#,
+            r#"{{"connected":{},"active_profile":{},"auto_switch":{},"active_window_class":{},"profiles":[{}],"open_windows":[{}],"buttons":{{{}}},"device":{}}}"#,
             self.connected,
             json::escape_str(&self.active_profile),
+            self.auto_switch,
             json::escape_str(&self.active_window_class),
             profiles_json.join(","),
             windows_json.join(","),
